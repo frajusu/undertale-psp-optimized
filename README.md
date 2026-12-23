@@ -9,6 +9,9 @@ open-source GameMaker runner.
 > `data.win`, texture file, audio, or game art here. Undertale is (c) Toby Fox. You need
 > your own legally purchased copy of Undertale for PC.
 
+*Note: this README was written with AI assistance, because English is not my first
+language. All measurements come from real testing on a PSP-1000.*
+
 ## Results
 
 Measured on a real PSP-1000 (32 MB RAM, ~24 MB usable) running Undertale 1.08 from a Memory
