@@ -1,0 +1,4178 @@
+diff --git a/-o b/-o
+new file mode 100644
+index 0000000..e6d1ef4
+Binary files /dev/null and b/-o differ
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 05e93d2..7a9e9bb 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -27,6 +27,24 @@ elseif(PLATFORM STREQUAL "switch")
+ 
+ elseif(PLATFORM STREQUAL "webos")
+     set(BACKEND "sdl2")
++
++elseif(PLATFORM STREQUAL "psp")
++    if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
++        if(NOT DEFINED ENV{PSPDEV})
++            message(FATAL_ERROR "Please define PSPDEV to point to your SDK path!")
++        endif()
++        set(CMAKE_TOOLCHAIN_FILE "$ENV{PSPDEV}/psp/share/pspdev.cmake" CACHE PATH "toolchain file")
++    endif()
++
++    set(BACKEND "psp")
++    # No sceGu renderer yet: run the game logic with the no-op renderer
++    set(ENABLE_NOOP_RENDERER ON CACHE BOOL "Enable the no-op renderer (headless stub, no drawing)" FORCE)
++    set(ENABLE_LEGACY_GL OFF CACHE BOOL "Enable the legacy OpenGL renderer" FORCE)
++    set(ENABLE_MODERN_GL OFF CACHE BOOL "Enable the modern OpenGL renderer" FORCE)
++    set(ENABLE_PHYSICS OFF CACHE BOOL "Enable Box2D physics support")
++    set(ENABLE_FMOD OFF CACHE BOOL "Enable standalone FMOD bank/event compatibility")
++    set(AUDIO_BACKEND "psp" CACHE STRING "Audio backend")
++    set(VIDEO_BACKEND "none" CACHE STRING "Video playback backend (ffmpeg or none)")
+ endif()
+ 
+ project(butterscotch C)
+@@ -80,10 +98,19 @@ endif()
+ # Build metadata
+ set(BUTTERSCOTCH_COMMIT_HASH "unknown" CACHE STRING "Git commit hash")
+ set(BUTTERSCOTCH_COMMIT_DATE "unknown" CACHE STRING "Git commit date")
+-add_compile_definitions(
+-    BUTTERSCOTCH_COMMIT_HASH="${BUTTERSCOTCH_COMMIT_HASH}"
+-    BUTTERSCOTCH_COMMIT_DATE="${BUTTERSCOTCH_COMMIT_DATE}"
+-)
++if(PLATFORM STREQUAL "psp")
++    # Sin comillas: el runtime MSYS2 de pspdev en Windows se come el argumento siguiente
++    # cuando el define contiene \" y la compilacion falla con "no input files".
++    add_compile_definitions(
++        BUTTERSCOTCH_COMMIT_HASH=unknown
++        BUTTERSCOTCH_COMMIT_DATE=unknown
++    )
++else()
++    add_compile_definitions(
++        BUTTERSCOTCH_COMMIT_HASH="${BUTTERSCOTCH_COMMIT_HASH}"
++        BUTTERSCOTCH_COMMIT_DATE="${BUTTERSCOTCH_COMMIT_DATE}"
++    )
++endif()
+ 
+ # Audio backend defaults
+ if(AUDIO_BACKEND STREQUAL "")
+@@ -107,6 +134,8 @@ elseif(AUDIO_BACKEND STREQUAL "web")
+     file(GLOB AUDIO_SOURCES src/audio/web/*.c src/audio/miniaudio/*.c)
+ elseif(AUDIO_BACKEND STREQUAL "ps2")
+     file(GLOB AUDIO_SOURCES src/audio/ps2/*.c)
++elseif(AUDIO_BACKEND STREQUAL "psp")
++    file(GLOB AUDIO_SOURCES src/audio/psp/*.c)
+ elseif(NOT AUDIO_BACKEND STREQUAL "none")
+     message(FATAL_ERROR "Invalid AUDIO_BACKEND!")
+ endif()
+@@ -133,8 +162,8 @@ if(BACKEND STREQUAL "noop")
+     set(ENABLE_LEGACY_GL OFF CACHE BOOL "Enable the legacy OpenGL renderer" FORCE)
+     set(ENABLE_MODERN_GL OFF CACHE BOOL "Enable the modern OpenGL renderer" FORCE)
+ endif()
+-if(ENABLE_NOOP_RENDERER AND NOT BACKEND STREQUAL "noop")
+-    message(FATAL_ERROR "ENABLE_NOOP_RENDERER is exclusive to BACKEND=noop")
++if(ENABLE_NOOP_RENDERER AND NOT BACKEND STREQUAL "noop" AND NOT BACKEND STREQUAL "psp")
++    message(FATAL_ERROR "ENABLE_NOOP_RENDERER is exclusive to BACKEND=noop and BACKEND=psp")
+ endif()
+ if(NOT ENABLE_WAD14 AND NOT ENABLE_WAD16 AND NOT ENABLE_WAD17)
+     message(FATAL_ERROR "You need to build Butterscotch with at least one WAD version enabled!")
+@@ -311,6 +340,9 @@ elseif(AUDIO_BACKEND STREQUAL "web")
+ elseif(AUDIO_BACKEND STREQUAL "ps2")
+     target_include_directories(butterscotch PUBLIC src/audio/ps2)
+     add_compile_definitions(USE_PS2_AUDIO)
++elseif(AUDIO_BACKEND STREQUAL "psp")
++    target_include_directories(butterscotch PUBLIC src/audio/psp)
++    add_compile_definitions(USE_PSP_AUDIO)
+ endif()
+ 
+ # stb_ds
+@@ -401,8 +433,16 @@ if(ENABLE_VM_EXCEPTIONS_LOGS)
+     add_compile_definitions(ENABLE_VM_EXCEPTIONS_LOGS)
+ endif()
+ 
+-if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "switch" OR PLATFORM STREQUAL "webos" OR PLATFORM STREQUAL "web")
+-    if(PLATFORM STREQUAL "webos")
++if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "switch" OR PLATFORM STREQUAL "webos" OR PLATFORM STREQUAL "web" OR PLATFORM STREQUAL "psp")
++    if(PLATFORM STREQUAL "psp")
++        add_compile_definitions(PLATFORM_PSP)
++
++        set(VM_GML_PROFILER_DEFAULT OFF)
++        set(VM_TRACING_DEFAULT OFF)
++        set(VM_OPCODE_PROFILER_DEFAULT OFF)
++        set(VM_STUB_LOGS_DEFAULT OFF)
++        set(ENABLE_FILE_PICKER OFF)
++    elseif(PLATFORM STREQUAL "webos")
+         set(VM_GML_PROFILER_DEFAULT OFF)
+         set(VM_TRACING_DEFAULT OFF)
+         set(VM_OPCODE_PROFILER_DEFAULT OFF)
+@@ -444,7 +484,12 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+     if(NOT ENABLE_LEGACY_GL AND NOT ENABLE_MODERN_GL AND NOT ENABLE_NOOP_RENDERER)
+         message(FATAL_ERROR "You must enable at least one renderer!")
+     endif()
+-    file(GLOB GL_SOURCES src/image/*.c src/gl_common/*.c)
++    if(PLATFORM STREQUAL "psp")
++        # No OpenGL on the PSP
++        file(GLOB GL_SOURCES src/image/*.c)
++    else()
++        file(GLOB GL_SOURCES src/image/*.c src/gl_common/*.c)
++    endif()
+     if(ENABLE_LEGACY_GL)
+         file(GLOB GL_SOURCES ${GL_SOURCES} src/gl_legacy/*.c)
+         target_include_directories(butterscotch PRIVATE ${CMAKE_SOURCE_DIR}/src/gl_legacy)
+@@ -507,7 +552,7 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+     if (IMAGE_DECODER STREQUAL "stb")
+         set(PLATFORM_LIBRARIES ${PLATFORM_LIBRARIES} bzip2)
+     endif()
+-    if(NOT PLATFORM STREQUAL "vita" AND NOT PLATFORM STREQUAL "switch")
++    if(NOT PLATFORM STREQUAL "vita" AND NOT PLATFORM STREQUAL "switch" AND NOT PLATFORM STREQUAL "psp")
+         # GLAD
+         add_library(glad STATIC vendor/glad/src/glad.c)
+         target_include_directories(glad PUBLIC vendor/glad/include)
+@@ -519,7 +564,7 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+     endif()
+     if(WIN32)
+         set(PLATFORM_LIBRARIES ${PLATFORM_LIBRARIES} opengl32 gdi32 winmm)
+-    elseif(NOT PLATFORM STREQUAL "vita" AND NOT PLATFORM STREQUAL "switch")
++    elseif(NOT PLATFORM STREQUAL "vita" AND NOT PLATFORM STREQUAL "switch" AND NOT PLATFORM STREQUAL "psp")
+         set(PLATFORM_LIBRARIES ${PLATFORM_LIBRARIES} ${CMAKE_DL_LIBS})
+     endif()
+ 
+@@ -585,6 +630,8 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+         endif()
+         add_compile_definitions(USE_NOOP)
+         set(BACKEND_LIBRARIES "")
++    elseif(BACKEND STREQUAL "psp")
++        set(BACKEND_LIBRARIES pspdebug pspdisplay pspge pspgu pspctrl pspaudio psppower)
+     endif()
+     if (PLATFORM STREQUAL "vita")
+         set(BUTTERSCOTCH_CONSOLE_LIBS
+@@ -648,6 +695,28 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+             VERSION ${VITA_VERSION}
+             NAME ${VITA_APP_NAME}
+         )
++    elseif (PLATFORM STREQUAL "psp")
++        # XMB title, icon (144x80), background (480x272) and, if present, background music (ATRAC3)
++        set(PSP_TITLE "Undertale" CACHE STRING "Title shown in the PSP menu")
++        set(PSP_ASSETS ${CMAKE_SOURCE_DIR}/psp-assets)
++        set(PSP_PBP_EXTRA "")
++        if(EXISTS ${PSP_ASSETS}/ICON0.PNG)
++            list(APPEND PSP_PBP_EXTRA ICON_PATH ${PSP_ASSETS}/ICON0.PNG)
++        endif()
++        if(EXISTS ${PSP_ASSETS}/PIC1.PNG)
++            list(APPEND PSP_PBP_EXTRA BACKGROUND_PATH ${PSP_ASSETS}/PIC1.PNG)
++        endif()
++        if(EXISTS ${PSP_ASSETS}/SND0.AT3)
++            list(APPEND PSP_PBP_EXTRA MUSIC_PATH ${PSP_ASSETS}/SND0.AT3)
++        endif()
++        create_pbp_file(
++            TARGET butterscotch
++            TITLE "${PSP_TITLE}"
++            ${PSP_PBP_EXTRA}
++            # Ask for the full 64 MB of the PSP-2000 and later (the PSP-1000 only has 32 MB)
++            MEMSIZE 1
++            BUILD_PRX
++        )
+     elseif (PLATFORM STREQUAL "switch")
+         nx_generate_nacp(OUTPUT Butterscotch.nacp NAME "Butterscotch" AUTHOR "Butterscotch" VERSION "1.0.0")
+         set(ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
+diff --git a/build-psp.sh b/build-psp.sh
+new file mode 100644
+index 0000000..304fc9a
+--- /dev/null
++++ b/build-psp.sh
+@@ -0,0 +1,8 @@
++#!/bin/bash
++# Compila el EBOOT.PBP de Butterscotch para PSP. Ejecutar dentro de WSL con pspdev en ~/pspdev.
++set -e
++export PSPDEV="${PSPDEV:-$HOME/pspdev}"
++export PATH="$PSPDEV/bin:$PATH"
++cd "$(dirname "$0")"
++cmake -S . -B build-psp -DPLATFORM=psp -DCMAKE_BUILD_TYPE=Release -DENABLE_WAD14=OFF -DENABLE_WAD17=OFF
++cmake --build build-psp -j"$(nproc)" "$@"
+diff --git a/src/audio/psp/psp_audio_system.c b/src/audio/psp/psp_audio_system.c
+new file mode 100644
+index 0000000..001abf4
+--- /dev/null
++++ b/src/audio/psp/psp_audio_system.c
+@@ -0,0 +1,1465 @@
++#include "psp_audio_system.h"
++#include "fmod/fmod.h"
++#include "utils.h"
++
++#include "stdio_compat.h"
++#include <stdlib.h>
++#include "string_compat.h"
++#include <inttypes.h>
++#include <math.h>
++#include <pspkernel.h>
++#include <pspaudio.h>
++
++#include "psp_power.h"
++
++// Ported from the PS2 audio system. Differences: the sound bank is G.711 mu-law (8 bits per sample) instead of
++// IMA ADPCM, so cached sounds stay compressed in RAM and are expanded with a table while mixing; output goes
++// through a sceAudio SRC channel fed by a mixer thread; a mutex guards the shared state; and the SFX cache has
++// a byte budget so it fits the PSP-1000 memory budget.
++
++// ===[ mu-law ]===
++
++static int16_t MULAW_TABLE[256];
++
++// Contador de bytes leidos de SOUNDS.BIN (musica en streaming + SFX que entran a la cache)
++static uint32_t diskBytes = 0;
++uint32_t PspAudioSystem_diskBytes(void) { return diskBytes; }
++
++static void buildMulawTable(void) {
++    repeat(256, i) {
++        uint8_t u = (uint8_t) ~i;
++        int32_t t = ((u & 0x0F) << 3) + 0x84;
++        t <<= (u & 0x70) >> 4;
++        MULAW_TABLE[i] = (int16_t) ((u & 0x80) ? (0x84 - t) : (t - 0x84));
++    }
++}
++
++// ===[ Sleep/resume ]===
++
++// SOUNDS.BIN has to be reopened after the console wakes up: handles opened before sleeping are no longer valid.
++// Every read goes through streamFillBuffer or cacheInsert, which call this first (always under the audio lock).
++static FILE* openBankFile(PspAudioSystem* psp, const char* name);
++
++static void refreshSoundsFile(PspAudioSystem* psp) {
++    if (psp->resumeSeen == pspResumeCount || psp->soundsFile == nullptr) return;
++    psp->resumeSeen = pspResumeCount;
++    fclose(psp->soundsFile);
++    psp->soundsFile = openBankFile(psp, "SOUNDS.BIN");
++    if (psp->soundsFile != nullptr) setvbuf(psp->soundsFile, nullptr, _IOFBF, 16 * 1024);
++    logInfo("PSPAudioSystem: Reopened SOUNDS.BIN after resume\n");
++}
++
++// ===[ Locking ]===
++
++static void lockAudio(PspAudioSystem* psp) {
++    if (psp->mutex >= 0) sceKernelLockLwMutex(&psp->lwMutex, 1, nullptr);
++}
++
++static void unlockAudio(PspAudioSystem* psp) {
++    if (psp->mutex >= 0) sceKernelUnlockLwMutex(&psp->lwMutex, 1);
++}
++
++static FILE* openBankFile(PspAudioSystem* psp, const char* name) {
++    size_t dirLen = strlen(psp->baseDir);
++    char* path = safeMalloc(dirLen + strlen(name) + 1);
++    memcpy(path, psp->baseDir, dirLen);
++    strcpy(path + dirLen, name);
++    FILE* f = fopen(path, "rb");
++    if (f == nullptr) logWarn("PSPAudioSystem: Could not open %s\n", path);
++    free(path);
++    return f;
++}
++
++// ===[ SOUNDBNK.BIN Parser ]===
++
++static void parseSoundBank(PspAudioSystem* psp) {
++    FILE* f = openBankFile(psp, "SOUNDBNK.BIN");
++    if (f == nullptr) return;
++
++    // Header: version(u8) + sondEntryCount(u16) + audoEntryCount(u16) + musEntryCount(u16) = 7 bytes
++    uint8_t version;
++    fread(&version, 1, 1, f);
++    fread(&psp->sondEntryCount, 2, 1, f);
++    fread(&psp->audoEntryCount, 2, 1, f);
++    fread(&psp->musEntryCount, 2, 1, f);
++
++    logInfo("PSPAudioSystem: SOUNDBNK v%d, %d SOND entries, %d AUDO entries, %d MUS entries\n", version, psp->sondEntryCount, psp->audoEntryCount, psp->musEntryCount);
++
++    // Parse SOND entries (12 bytes each)
++    psp->sondEntries = safeMalloc(psp->sondEntryCount * sizeof(PspSondEntry));
++    for (int i = 0; psp->sondEntryCount > i; i++) {
++        uint8_t buf[12];
++        fread(buf, 12, 1, f);
++        psp->sondEntries[i].audoIndex = *(uint16_t*) &buf[0];
++        psp->sondEntries[i].flags     = *(uint32_t*) &buf[2];
++        psp->sondEntries[i].volume    = *(int16_t*)  &buf[6];
++        psp->sondEntries[i].pitch     = *(int16_t*)  &buf[8];
++        // buf[10..11] reserved
++    }
++
++    // Parse AUDO entries (20 bytes each)
++    psp->audoEntries = safeMalloc(psp->audoEntryCount * sizeof(PspAudoEntry));
++    for (int i = 0; psp->audoEntryCount > i; i++) {
++        uint8_t buf[20];
++        fread(buf, 20, 1, f);
++        psp->audoEntries[i].dataOffset    = *(uint32_t*) &buf[0];
++        psp->audoEntries[i].dataSize      = *(uint32_t*) &buf[4];
++        psp->audoEntries[i].sampleRate    = *(uint16_t*) &buf[8];
++        psp->audoEntries[i].channels      = buf[10];
++        psp->audoEntries[i].bitsPerSample = buf[11];
++        psp->audoEntries[i].format        = buf[12];
++        // buf[13..15] reserved
++        psp->audoEntries[i].sampleCount   = *(uint32_t*) &buf[16];
++    }
++
++    // Parse MUS string table + MUS entries
++    psp->musEntries = safeMalloc(psp->musEntryCount * sizeof(PspMusEntry));
++
++    // First pass: read the string table (u8 nameLength + name bytes per entry)
++    repeat(psp->musEntryCount, i) {
++        uint8_t nameLen;
++        fread(&nameLen, 1, 1, f);
++        char* name = safeMalloc(nameLen + 1);
++        fread(name, 1, nameLen, f);
++        name[nameLen] = '\0';
++        psp->musEntries[i].name = name;
++    }
++
++    // Second pass: read the MUS entries (16 bytes each)
++    repeat(psp->musEntryCount, i) {
++        uint8_t buf[16];
++        fread(buf, 16, 1, f);
++        psp->musEntries[i].dataOffset  = *(uint32_t*) &buf[0];
++        psp->musEntries[i].dataSize    = *(uint32_t*) &buf[4];
++        psp->musEntries[i].sampleRate  = *(uint16_t*) &buf[8];
++        psp->musEntries[i].channels    = buf[10];
++        psp->musEntries[i].format      = buf[11];
++        psp->musEntries[i].sampleCount = *(uint32_t*) &buf[12];
++    }
++
++    if (psp->musEntryCount > 0) {
++        logInfo("PSPAudioSystem: Loaded %d MUS entries\n", psp->musEntryCount);
++    }
++
++    fclose(f);
++}
++
++// ===[ SOUNDS.BIN File Handle ]===
++
++static void openSoundsBin(PspAudioSystem* psp) {
++    // SOUNDS.BIN is always alongside the ELF on the boot device, not in the FileSystem mappings
++    // We keep the file handle open and read on demand to avoid loading everything into EE RAM
++    psp->resumeSeen = pspResumeCount;
++    psp->soundsFile = openBankFile(psp, "SOUNDS.BIN");
++    if (psp->soundsFile == nullptr) return;
++    setvbuf(psp->soundsFile, nullptr, _IOFBF, 16 * 1024);
++}
++
++// ===[ LRU Decoded PCM Cache (SFX) ]===
++
++static DecodedPcmEntry* cacheGet(PspAudioSystem* psp, int32_t audoIndex) {
++    for (int i = 0; LRU_CACHE_SIZE > i; i++) {
++        if (psp->cacheEntries[i].audoIndex == audoIndex) {
++            psp->cacheEntries[i].lastAccessCounter = ++psp->cacheAccessCounter;
++            return &psp->cacheEntries[i];
++        }
++    }
++    return nullptr;
++}
++
++static bool cacheIsInUse(PspAudioSystem* psp, int32_t audoIndex) {
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        if (psp->instances[i].active && psp->instances[i].audoIndex == audoIndex) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static DecodedPcmEntry* cacheInsert(PspAudioSystem* psp, int32_t audoIndex) {
++    refreshSoundsFile(psp);
++    PspAudoEntry* audo = &psp->audoEntries[audoIndex];
++
++    // mu-law: one byte per sample, kept compressed in the cache
++    uint32_t sampleCount = audo->dataSize;
++    uint32_t pcmBytes = audo->dataSize;
++
++    // Free unused entries until the new sound fits in the byte budget
++    while (psp->cacheBytes + pcmBytes > PSP_SFX_CACHE_BUDGET_BYTES) {
++        DecodedPcmEntry* victim = nullptr;
++        for (int i = 0; LRU_CACHE_SIZE > i; i++) {
++            DecodedPcmEntry* entry = &psp->cacheEntries[i];
++            if (0 > entry->audoIndex || cacheIsInUse(psp, entry->audoIndex)) continue;
++            if (victim == nullptr || victim->lastAccessCounter > entry->lastAccessCounter) victim = entry;
++        }
++        if (victim == nullptr) return nullptr;
++        free(victim->pcmData);
++        victim->pcmData = nullptr;
++        psp->cacheBytes -= victim->pcmDataBytes;
++        victim->audoIndex = -1;
++    }
++
++    // Find a free slot
++    DecodedPcmEntry* slot = nullptr;
++    for (int i = 0; LRU_CACHE_SIZE > i; i++) {
++        if (0 > psp->cacheEntries[i].audoIndex) {
++            slot = &psp->cacheEntries[i];
++            break;
++        }
++    }
++
++    // No free slot: evict LRU entry not in active use
++    if (slot == nullptr) {
++        uint32_t oldestAccess = UINT32_MAX;
++        for (int i = 0; LRU_CACHE_SIZE > i; i++) {
++            DecodedPcmEntry* entry = &psp->cacheEntries[i];
++            if (!cacheIsInUse(psp, entry->audoIndex) && oldestAccess > entry->lastAccessCounter) {
++                oldestAccess = entry->lastAccessCounter;
++                slot = entry;
++            }
++        }
++
++        if (slot == nullptr) {
++            // logWarn("PSPAudioSystem: Cache full, all entries in use! Cannot decode audoIndex %" PRId32 "\n", audoIndex);
++            return nullptr;
++        }
++
++        // Free the evicted entry's PCM data
++        free(slot->pcmData);
++        psp->cacheBytes -= slot->pcmDataBytes;
++    }
++
++    // Read the mu-law data from SOUNDS.BIN on demand
++    slot->pcmData = safeMalloc(pcmBytes);
++    fseek(psp->soundsFile, (long) audo->dataOffset, SEEK_SET);
++    diskBytes += (uint32_t) fread(slot->pcmData, 1, pcmBytes, psp->soundsFile);
++    psp->cacheBytes += pcmBytes;
++
++    slot->audoIndex = audoIndex;
++    slot->pcmSampleCount = sampleCount;
++    slot->pcmDataBytes = pcmBytes;
++    slot->lastAccessCounter = ++psp->cacheAccessCounter;
++
++    return slot;
++}
++
++// ===[ Streaming Music ]===
++
++// Fill one buffer of a music stream by reading ADPCM from SOUNDS.BIN and decoding
++static void streamFillBuffer(PspAudioSystem* psp, PspMusicStream* stream, int bufferIndex) {
++    refreshSoundsFile(psp);
++    if (stream->fileOffset >= stream->fileEndOffset) {
++        // No more data to read
++        stream->bufferSampleCount[bufferIndex] = 0;
++        return;
++    }
++
++    // How many bytes (= samples) remain for this track?
++    uint32_t remaining = stream->fileEndOffset - stream->fileOffset;
++    uint32_t toRead = STREAM_DECODE_SAMPLES;
++    if (toRead > remaining) toRead = remaining;
++
++    // Read the chunk into the second half of the buffer and expand it forwards: sample i writes bytes 2i..2i+1,
++    // which never reach a byte that is still to be read
++    int16_t* out = stream->buffers[bufferIndex];
++    uint8_t* raw = (uint8_t*) out + STREAM_DECODE_SAMPLES;
++    fseek(psp->soundsFile, (long) stream->fileOffset, SEEK_SET);
++    size_t bytesRead = fread(raw, 1, toRead, psp->soundsFile);
++    diskBytes += (uint32_t) bytesRead;
++    stream->fileOffset += (uint32_t) bytesRead;
++    repeat(bytesRead, i) out[i] = MULAW_TABLE[raw[i]];
++    stream->bufferSampleCount[bufferIndex] = (uint32_t) bytesRead;
++
++    if (stream->fileOffset >= stream->fileEndOffset) {
++        stream->endOfTrack = true;
++    }
++}
++
++// Reset a stream to the beginning of its track (for looping)
++static void streamResetToStart(PspAudioSystem* psp, PspMusicStream* stream) {
++    stream->fileOffset = stream->fileStartOffset;
++    stream->decoderPredictor = 0;
++    stream->decoderStepIndex = 0;
++    stream->endOfTrack = false;
++    stream->readPosition = 0;
++    stream->readPositionFrac = 0;
++
++    // Fill both buffers from the start
++    streamFillBuffer(psp, stream, 0);
++    streamFillBuffer(psp, stream, 1);
++    stream->activeBuffer = 0;
++    stream->needsRefill = false;
++}
++
++// ===[ SFX Instance Helpers ]===
++
++static PspSoundInstance* findFreeSlot(PspAudioSystem* psp) {
++    // First pass: find an inactive slot
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        if (!psp->instances[i].active) {
++            return &psp->instances[i];
++        }
++    }
++
++    // Second pass: evict the lowest-priority ended sound
++    PspSoundInstance* best = nullptr;
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        PspSoundInstance* inst = &psp->instances[i];
++        if (inst->positionInt >= inst->totalSamples && !inst->loop) {
++            if (best == nullptr || best->priority > inst->priority) {
++                best = inst;
++            }
++        }
++    }
++
++    if (best != nullptr) {
++        best->active = false;
++    }
++
++    return best;
++}
++
++static PspSoundInstance* findSfxInstanceById(PspAudioSystem* psp, int32_t instanceId) {
++    for (int32_t i = 0; i < MAX_PSP_SOUND_INSTANCES; i++) {
++        PspSoundInstance* inst = &psp->instances[i];
++        if (inst->active && inst->instanceId == instanceId)
++            return inst;
++    }
++    return nullptr;
++}
++
++// Find a music stream by instance ID
++static PspMusicStream* findMusicStreamById(PspAudioSystem* psp, int32_t instanceId) {
++    repeat(MAX_MUSIC_STREAMS, i) {
++        if (psp->musicStreams[i].active && psp->musicStreams[i].instanceId == instanceId) {
++            return &psp->musicStreams[i];
++        }
++    }
++    return nullptr;
++}
++
++// Get the sample rate for a music stream (from AUDO or MUS entry)
++static uint16_t getMusicStreamSampleRate(PspAudioSystem* psp, PspMusicStream* stream) {
++    if (stream->soundIndex >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        int32_t musIndex = stream->soundIndex - PSP_AUDIO_STREAM_INDEX_BASE;
++        if (psp->musEntryCount > musIndex) return psp->musEntries[musIndex].sampleRate;
++        return PSP_AUDIO_OUTPUT_FREQ;
++    }
++    if ((uint16_t) stream->audoIndex < psp->audoEntryCount) return psp->audoEntries[stream->audoIndex].sampleRate;
++    return PSP_AUDIO_OUTPUT_FREQ;
++}
++
++// ===[ Software Mixer ]===
++
++static float spatialGain(const AudioSystem* audio, bool spatial, float x, float y, float z, float ref, float max, float factor) {
++    if (!spatial || factor <= 0) return 1.0f;
++    float dx = x - audio->listenerX;
++    float dy = y - audio->listenerY;
++    float dz = z - audio->listenerZ;
++    float distance = sqrtf(dx * dx + dy * dy + dz * dz);
++    if (distance > max) distance = max;
++    if (distance <= ref) return 1.0f;
++    float denominator = ref + factor * (distance - ref);
++    return denominator > 0 ? ref / denominator : 1.0f;
++}
++
++static void mixAudio(PspAudioSystem* psp, int16_t* outBuf, int32_t samplePairs) {
++    int32_t* accum = psp->mixAccum;
++    memset(accum, 0, samplePairs * sizeof(int32_t));
++
++    // ===[ Mix SFX instances (from LRU cache) ]===
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        PspSoundInstance* inst = &psp->instances[i];
++        if (!inst->active || inst->paused) continue;
++
++        DecodedPcmEntry* cache = cacheGet(psp, inst->audoIndex);
++        if (cache == nullptr) continue;
++
++        if (inst->positionInt >= inst->totalSamples) {
++            if (inst->loop) {
++                inst->positionInt = 0;
++                inst->positionFrac = 0;
++            } else {
++                inst->active = false;
++                continue;
++            }
++        }
++
++        // Hoist per-instance constants out of the per-sample loop
++        const uint8_t* pcm = cache->pcmData;
++        uint32_t totalSamples = inst->totalSamples;
++        bool loop = inst->loop;
++        float gain = inst->currentGain * inst->sondVolume * psp->masterGain *
++            spatialGain(&psp->base, inst->spatial, inst->spatialX, inst->spatialY, inst->spatialZ,
++                        inst->falloffRef, inst->falloffMax, inst->falloffFactor) *
++            AudioSystem_soundGroupGain(&psp->base, inst->soundIndex);
++        int32_t gainQ15 = (int32_t) (gain * 32768.0f);
++        PspAudoEntry* audo = &psp->audoEntries[inst->audoIndex];
++        float stepRate = inst->pitch * inst->sondPitch * ((float) audo->sampleRate / (float) PSP_AUDIO_OUTPUT_FREQ);
++        uint32_t stepInt = (uint32_t) stepRate;
++        uint32_t stepFrac = (uint32_t) ((stepRate - (float) stepInt) * 4294967296.0f);
++        bool nativeRate = (stepInt == 1 && stepFrac == 0);
++
++        uint32_t posInt = inst->positionInt;
++        uint32_t posFrac = inst->positionFrac;
++        bool ended = false;
++
++        if (nativeRate) {
++            // Fast path: no resampling, no fractional position (most SFX at 22050 Hz)
++            for (int32_t s = 0; samplePairs > s; s++) {
++                int32_t sample = MULAW_TABLE[pcm[posInt]];
++                accum[s] += (sample * gainQ15) >> 15;
++                posInt++;
++
++                if (posInt >= totalSamples) {
++                    if (loop) {
++                        posInt = 0;
++                    } else {
++                        ended = true;
++                        break;
++                    }
++                }
++            }
++        } else {
++            // Resampling path: linear interpolation with 32.32 fixed-point position
++            for (int32_t s = 0; samplePairs > s; s++) {
++                int32_t idx0 = (int32_t) posInt;
++                int32_t idx1 = idx0 + 1;
++                if ((uint32_t) idx1 >= totalSamples) idx1 = idx0;
++
++                int32_t s0 = MULAW_TABLE[pcm[idx0]];
++                int32_t s1 = MULAW_TABLE[pcm[idx1]];
++                int32_t frac = (int32_t) (posFrac >> 16);
++                int32_t sample = s0 + ((s1 - s0) * frac >> 16);
++
++                accum[s] += (sample * gainQ15) >> 15;
++
++                uint32_t oldFrac = posFrac;
++                posFrac += stepFrac;
++                if (oldFrac > posFrac) posInt++;
++                posInt += stepInt;
++
++                if (posInt >= totalSamples) {
++                    if (loop) {
++                        posInt = posInt % totalSamples;
++                        posFrac = 0;
++                    } else {
++                        ended = true;
++                        break;
++                    }
++                }
++            }
++        }
++
++        inst->positionInt = posInt;
++        inst->positionFrac = posFrac;
++        if (ended) inst->active = false;
++    }
++
++    // ===[ Mix streaming music instances ]===
++    repeat(MAX_MUSIC_STREAMS, i) {
++        PspMusicStream* stream = &psp->musicStreams[i];
++        if (!stream->active || stream->paused) continue;
++
++        // Hoist per-stream constants (pitch/sampleRate don't change mid-mix)
++        float gain = stream->currentGain * stream->sondVolume * psp->masterGain *
++            spatialGain(&psp->base, stream->spatial, stream->spatialX, stream->spatialY, stream->spatialZ,
++                        stream->falloffRef, stream->falloffMax, stream->falloffFactor) *
++            AudioSystem_soundGroupGain(&psp->base, stream->soundIndex);
++        int32_t gainQ15 = (int32_t) (gain * 32768.0f);
++        uint16_t streamSampleRate = getMusicStreamSampleRate(psp, stream);
++        float stepRate = stream->pitch * stream->sondPitch * ((float) streamSampleRate / (float) PSP_AUDIO_OUTPUT_FREQ);
++        uint32_t stepInt = (uint32_t) stepRate;
++        uint32_t stepFrac = (uint32_t) ((stepRate - (float) stepInt) * 4294967296.0f);
++        bool nativeRate = (stepInt == 1 && stepFrac == 0);
++
++        for (int32_t s = 0; samplePairs > s; s++) {
++            uint32_t bufSamples = stream->bufferSampleCount[stream->activeBuffer];
++
++            // Check if we've exhausted the active buffer
++            if (stream->readPosition >= bufSamples) {
++                if (stream->needsRefill && stream->endOfTrack) {
++                    if (stream->loop) {
++                        streamResetToStart(psp, stream);
++                        bufSamples = stream->bufferSampleCount[stream->activeBuffer];
++                        if (bufSamples == 0) break; // nothing could be read (e.g. while the console goes to sleep)
++                    } else {
++                        stream->active = false;
++                        break;
++                    }
++                } else {
++                    // Swap to the back buffer (which should have been refilled)
++                    stream->activeBuffer ^= 1;
++                    stream->readPosition = 0;
++                    stream->readPositionFrac = 0;
++                    stream->needsRefill = true;
++                    bufSamples = stream->bufferSampleCount[stream->activeBuffer];
++
++                    if (bufSamples == 0) {
++                        if (stream->loop) {
++                            streamResetToStart(psp, stream);
++                            bufSamples = stream->bufferSampleCount[stream->activeBuffer];
++                            if (bufSamples == 0) break; // nothing could be read (e.g. while the console goes to sleep)
++                        } else {
++                            stream->active = false;
++                            break;
++                        }
++                    }
++                }
++            }
++
++            int16_t* buf = stream->buffers[stream->activeBuffer];
++            int32_t sample;
++
++            if (nativeRate) {
++                sample = buf[stream->readPosition];
++            } else {
++                int32_t idx0 = (int32_t) stream->readPosition;
++                int32_t idx1 = idx0 + 1;
++                if ((uint32_t) idx1 >= bufSamples) idx1 = idx0;
++
++                int32_t s0 = buf[idx0];
++                int32_t s1 = buf[idx1];
++                int32_t frac = (int32_t) (stream->readPositionFrac >> 16);
++                sample = s0 + ((s1 - s0) * frac >> 16);
++            }
++
++            accum[s] += (sample * gainQ15) >> 15;
++
++            uint32_t oldFrac = stream->readPositionFrac;
++            stream->readPositionFrac += stepFrac;
++            if (oldFrac > stream->readPositionFrac) stream->readPosition++;
++            stream->readPosition += stepInt;
++        }
++    }
++
++    // ===[ Clamp mono accumulator and duplicate into interleaved stereo ]===
++    for (int32_t s = 0; samplePairs > s; s++) {
++        int32_t v = accum[s];
++        if (v > 32767) v = 32767;
++        if (-32768 > v) v = -32768;
++        int16_t v16 = (int16_t) v;
++        outBuf[s * 2]     = v16;
++        outBuf[s * 2 + 1] = v16;
++    }
++}
++
++// ===[ Mixer Thread ]===
++
++// Mixes MIX_BUFFER_SAMPLES at a time and blocks on the SRC channel until the previous buffer has been played
++static int mixerThread(MAYBE_UNUSED SceSize args, void* argp) {
++    PspAudioSystem* psp = *(PspAudioSystem**) argp;
++    int current = 0;
++    while (psp->threadRunning) {
++        int16_t* buffer = psp->outputBuffers[current];
++        lockAudio(psp);
++        mixAudio(psp, buffer, MIX_BUFFER_SAMPLES);
++        unlockAudio(psp);
++        sceAudioSRCOutputBlocking(PSP_AUDIO_VOLUME_MAX, buffer);
++        current ^= 1;
++    }
++    return 0;
++}
++
++// ===[ Vtable Implementations ]===
++
++static void pspInit(AudioSystem* audio, MAYBE_UNUSED DataWin* dataWin, MAYBE_UNUSED FileSystem* fileSystem) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    audio->dw = dataWin;
++
++    // Parse sound bank index
++    parseSoundBank(psp);
++    if (psp->sondEntries == nullptr || psp->audoEntries == nullptr) {
++        logWarn("PSPAudioSystem: Failed to parse SOUNDBNK.BIN, audio disabled\n");
++        return;
++    }
++
++    // Open SOUNDS.BIN for streaming (kept open for on-demand reads)
++    openSoundsBin(psp);
++    if (psp->soundsFile == nullptr) {
++        logWarn("PSPAudioSystem: Failed to open SOUNDS.BIN, audio disabled\n");
++        return;
++    }
++
++    // Initialize LRU cache (all slots empty)
++    for (int i = 0; LRU_CACHE_SIZE > i; i++) {
++        psp->cacheEntries[i].audoIndex = -1;
++        psp->cacheEntries[i].pcmData = nullptr;
++    }
++
++    // Initialize sound instances
++    memset(psp->instances, 0, sizeof(psp->instances));
++    memset(psp->musicStreams, 0, sizeof(psp->musicStreams));
++    psp->nextInstanceCounter = 0;
++    psp->masterGain = 1.0f;
++
++    buildMulawTable();
++
++    int ret = sceKernelCreateLwMutex(&psp->lwMutex, "audio_mutex", 0x200 /* recursive */, 0, nullptr);
++    if (ret < 0) {
++        logWarn("PSPAudioSystem: sceKernelCreateLwMutex failed (0x%08X)\n", ret);
++        return;
++    }
++    psp->mutex = 0;
++
++    ret = sceAudioSRCChReserve(MIX_BUFFER_SAMPLES, PSP_AUDIO_OUTPUT_FREQ, 2);
++    if (ret < 0) {
++        logWarn("PSPAudioSystem: sceAudioSRCChReserve failed (0x%08X)\n", ret);
++        return;
++    }
++
++    psp->initialized = true;
++    psp->threadRunning = true;
++    psp->thread = sceKernelCreateThread("audio_mixer", mixerThread, 0x12, 0x4000, PSP_THREAD_ATTR_USER, nullptr);
++    if (psp->thread < 0) {
++        logWarn("PSPAudioSystem: Could not create the mixer thread (0x%08X)\n", psp->thread);
++        psp->initialized = false;
++        sceAudioSRCChRelease();
++        return;
++    }
++    PspAudioSystem* self = psp;
++    sceKernelStartThread(psp->thread, sizeof(self), &self);
++    logInfo("PSPAudioSystem: Initialized (output: %d Hz, 16-bit, stereo)\n", PSP_AUDIO_OUTPUT_FREQ);
++}
++
++static void pspDestroy(AudioSystem* audio) {
++    Fmod_audioDestroy(audio);
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    free(audio->groupGains);
++
++    if (psp->initialized) {
++        psp->threadRunning = false;
++        sceKernelWaitThreadEnd(psp->thread, nullptr);
++        sceKernelDeleteThread(psp->thread);
++        sceAudioSRCChRelease();
++    }
++    if (psp->mutex >= 0) sceKernelDeleteLwMutex(&psp->lwMutex);
++
++    // Close SOUNDS.BIN file handle
++    if (psp->soundsFile != nullptr) {
++        fclose(psp->soundsFile);
++    }
++
++    // Free all cached PCM data
++    for (int i = 0; LRU_CACHE_SIZE > i; i++) {
++        free(psp->cacheEntries[i].pcmData);
++    }
++
++    // Free sound bank entries
++    free(psp->sondEntries);
++    free(psp->audoEntries);
++
++    // Free MUS entry names
++    repeat(psp->musEntryCount, i) {
++        free(psp->musEntries[i].name);
++    }
++    free(psp->musEntries);
++
++    free(psp->baseDir);
++    free(psp);
++}
++
++static void pspUpdate(AudioSystem* audio, float deltaTime) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    if (!psp->initialized) return;
++
++    // Cap deltaTime to prevent large fades on lag spikes
++    if (deltaTime > 0.1f) deltaTime = 0.1f;
++    AudioSystem_updateGroupGains(audio, deltaTime);
++
++    // Update gain fading on SFX instances
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        PspSoundInstance* inst = &psp->instances[i];
++        if (!inst->active) continue;
++
++        if (inst->fadeTimeRemaining > 0.0f) {
++            inst->fadeTimeRemaining -= deltaTime;
++            if (0.0f >= inst->fadeTimeRemaining) {
++                inst->fadeTimeRemaining = 0.0f;
++                inst->currentGain = inst->targetGain;
++            } else {
++                float t = 1.0f - (inst->fadeTimeRemaining / inst->fadeTotalTime);
++                inst->currentGain = inst->startGain + (inst->targetGain - inst->startGain) * t;
++            }
++        }
++    }
++
++    // Update gain fading on music streams
++    repeat(MAX_MUSIC_STREAMS, i) {
++        PspMusicStream* stream = &psp->musicStreams[i];
++        if (!stream->active) continue;
++
++        if (stream->fadeTimeRemaining > 0.0f) {
++            stream->fadeTimeRemaining -= deltaTime;
++            if (0.0f >= stream->fadeTimeRemaining) {
++                stream->fadeTimeRemaining = 0.0f;
++                stream->currentGain = stream->targetGain;
++            } else {
++                float t = 1.0f - (stream->fadeTimeRemaining / stream->fadeTotalTime);
++                stream->currentGain = stream->startGain + (stream->targetGain - stream->startGain) * t;
++            }
++        }
++    }
++
++    // Refill music stream back buffers (do disc I/O here, outside the mixer loop)
++    repeat(MAX_MUSIC_STREAMS, i) {
++        PspMusicStream* stream = &psp->musicStreams[i];
++        if (!stream->active || !stream->needsRefill) continue;
++        // logInfo("PSPAudioSystem: Filling music stream %d back buffers...\n", stream->soundIndex);
++
++        int backBuffer = stream->activeBuffer ^ 1;
++        streamFillBuffer(psp, stream, backBuffer);
++        stream->needsRefill = false;
++    }
++
++
++    // logInfo("PSPAudioSystem: Finished ticking the audio system\n");
++}
++
++static int32_t pspPlaySound(AudioSystem* audio, int32_t soundIndex, int32_t priority, bool loop) {
++    // logInfo("PSPAudioSystem: Attempting to play sound index %d with priority %d, should loop? %d\n", soundIndex, priority, loop);
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    if (!psp->initialized) return -1;
++
++    // Check if this is a MUS stream index (created by audio_create_stream)
++    if (soundIndex >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        int32_t musIndex = soundIndex - PSP_AUDIO_STREAM_INDEX_BASE;
++        if (musIndex >= psp->musEntryCount) return -1;
++
++        PspMusEntry* mus = &psp->musEntries[musIndex];
++
++        // Find a free music stream slot
++        PspMusicStream* stream = nullptr;
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (!psp->musicStreams[i].active) {
++                stream = &psp->musicStreams[i];
++                break;
++            }
++        }
++
++        if (stream == nullptr) {
++            return -1;
++        }
++
++        int32_t instanceId = PSP_SOUND_INSTANCE_ID_BASE + psp->nextInstanceCounter++;
++
++        memset(stream, 0, sizeof(PspMusicStream));
++        stream->active = true;
++        stream->soundIndex = soundIndex;
++        stream->audoIndex = -1;
++        stream->instanceId = instanceId;
++        stream->priority = priority;
++        stream->loop = loop;
++        stream->paused = false;
++        stream->currentGain = 1.0f;
++        stream->targetGain = 1.0f;
++        stream->startGain = 1.0f;
++        stream->sondVolume = 1.0f;
++        stream->pitch = 1.0f;
++        stream->sondPitch = 1.0f;
++
++        stream->fileStartOffset = mus->dataOffset;
++        stream->fileEndOffset = mus->dataOffset + mus->dataSize;
++        stream->fileOffset = mus->dataOffset;
++        stream->decoderPredictor = 0;
++        stream->decoderStepIndex = 0;
++        stream->endOfTrack = false;
++
++        streamFillBuffer(psp, stream, 0);
++        streamFillBuffer(psp, stream, 1);
++        stream->activeBuffer = 0;
++        stream->readPosition = 0;
++        stream->needsRefill = false;
++
++        logInfo("PSPAudioSystem: Streaming MUS '%s', size=%" PRIu32 " bytes, instanceId=%" PRId32 "\n", mus->name, mus->dataSize, instanceId);
++
++        return instanceId;
++    }
++
++    if (0 > soundIndex || (uint16_t) soundIndex >= psp->sondEntryCount) {
++        // logWarn("PSPAudioSystem: Invalid sound index %" PRId32 "\n", soundIndex);
++        return -1;
++    }
++
++    PspSondEntry* sond = &psp->sondEntries[soundIndex];
++
++    // 0xFFFF = unmapped sound (no audio data)
++    if (sond->audoIndex == 0xFFFF) {
++        return -1;
++    }
++
++    if (sond->audoIndex >= psp->audoEntryCount) {
++        // logWarn("PSPAudioSystem: Invalid audo index %d for sound %" PRId32 "\n", sond->audoIndex, soundIndex);
++        return -1;
++    }
++
++    // SOND volume and pitch are fixed-point * 256
++    // A pitch of 0 means "default" (1.0) in GameMaker
++    float sondVolume = (float) sond->volume / 256.0f;
++    float sondPitch = (sond->pitch == 0) ? 1.0f : (float) sond->pitch / 256.0f;
++
++    bool isEmbedded = (sond->flags & AUDIO_ENTRY_FLAG_IS_EMBEDDED) != 0;
++    bool isCompressed = (sond->flags & AUDIO_ENTRY_FLAG_IS_COMPRESSED) != 0;
++
++    // Some sounds are mis-flagged as embedded when they are actually long tracks (example: "spamton_neo_mix_ex_wip" in DELTARUNE Chapter 2)
++    // Decoding them into the LRU cache would blow EE RAM, so force them through the streaming path when the decoded PCM would exceed the cache budget.
++    PspAudoEntry* audoForSize = &psp->audoEntries[sond->audoIndex];
++    uint32_t decodedPcmBytes = audoForSize->dataSize;
++    if ((isEmbedded || isCompressed) && decodedPcmBytes > PSP_SFX_CACHE_MAX_BYTES) {
++        logWarn("PSPAudioSystem: Sound %" PRId32 " (audo %d) would need %" PRIu32 " bytes of PCM in the cache! isEmbedded? %s; isCompressed? %s; Streaming instead...\n", soundIndex, sond->audoIndex, decodedPcmBytes, isEmbedded ? "true" : "false", isCompressed ? "true" : "false");
++        isEmbedded = false;
++        isCompressed = false;
++    }
++
++    if (!isEmbedded && !isCompressed) {
++        // ===[ Streaming music path ]===
++        // Find a free music stream slot
++        PspMusicStream* stream = nullptr;
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (!psp->musicStreams[i].active) {
++                stream = &psp->musicStreams[i];
++                break;
++            }
++        }
++
++        if (stream == nullptr) {
++            // logWarn("PSPAudioSystem: No free music stream slots for sound %" PRId32 "\n", soundIndex);
++            return -1;
++        }
++
++        PspAudoEntry* audo = &psp->audoEntries[sond->audoIndex];
++
++        // Unique IDs prevent a stopped emitter voice from referring to a reused stream slot.
++        int32_t instanceId = PSP_SOUND_INSTANCE_ID_BASE + psp->nextInstanceCounter++;
++
++        memset(stream, 0, sizeof(PspMusicStream));
++        stream->active = true;
++        stream->soundIndex = soundIndex;
++        stream->audoIndex = sond->audoIndex;
++        stream->instanceId = instanceId;
++        stream->priority = priority;
++        stream->loop = loop;
++        stream->paused = false;
++        stream->currentGain = sondVolume;
++        stream->targetGain = sondVolume;
++        stream->startGain = sondVolume;
++        stream->sondVolume = sondVolume;
++        stream->pitch = 1.0f;
++        stream->sondPitch = sondPitch;
++
++        // Set up file streaming state
++        stream->fileStartOffset = audo->dataOffset;
++        stream->fileEndOffset = audo->dataOffset + audo->dataSize;
++        stream->fileOffset = audo->dataOffset;
++        stream->decoderPredictor = 0;
++        stream->decoderStepIndex = 0;
++        stream->endOfTrack = false;
++
++        // Fill both buffers initially
++        streamFillBuffer(psp, stream, 0);
++        streamFillBuffer(psp, stream, 1);
++        stream->activeBuffer = 0;
++        stream->readPosition = 0;
++        stream->needsRefill = false;
++
++        logInfo("PSPAudioSystem: Streaming music soundIndex=%" PRId32 " audoIndex=%d, size=%" PRIu32 " bytes, instanceId=%" PRId32 "\n", soundIndex, sond->audoIndex, audo->dataSize, instanceId);
++
++        return instanceId;
++    }
++
++    // ===[ Cached SFX path ]===
++    // Ensure decoded PCM is in cache
++    DecodedPcmEntry* cached = cacheGet(psp, sond->audoIndex);
++    if (cached == nullptr) {
++        cached = cacheInsert(psp, sond->audoIndex);
++        if (cached == nullptr) {
++            // logWarn("PSPAudioSystem: Failed to cache decoded audio for sound %" PRId32 "\n", soundIndex);
++            return -1;
++        }
++    }
++
++    // Find a free SFX instance slot
++    PspSoundInstance* slot = findFreeSlot(psp);
++    if (slot == nullptr) {
++        // logWarn("PSPAudioSystem: No free sound slots for sound %" PRId32 "\n", soundIndex);
++        return -1;
++    }
++
++    slot->spatial = false;
++    slot->active = true;
++    slot->soundIndex = soundIndex;
++    slot->audoIndex = sond->audoIndex;
++    slot->instanceId = PSP_SOUND_INSTANCE_ID_BASE + psp->nextInstanceCounter++;
++    slot->priority = priority;
++    slot->loop = loop;
++    slot->paused = false;
++    slot->positionInt = 0;
++    slot->positionFrac = 0;
++    slot->totalSamples = cached->pcmSampleCount;
++    slot->pitch = 1.0f;
++    slot->sondPitch = sondPitch;
++    slot->currentGain = sondVolume;
++    slot->targetGain = sondVolume;
++    slot->startGain = sondVolume;
++    slot->fadeTimeRemaining = 0.0f;
++    slot->fadeTotalTime = 0.0f;
++    slot->sondVolume = sondVolume;
++
++    psp->nextInstanceCounter++;
++
++    return slot->instanceId;
++}
++
++// ===[ Helper: Apply action to SFX instance, music stream, or all matching by soundIndex ]===
++// These helpers handle the dual SFX/music lookup needed by stop/pause/resume/gain/pitch/etc.
++
++// Find either a SFX instance or music stream by instanceId or soundIndex
++// For instanceId lookups (>= PSP_SOUND_INSTANCE_ID_BASE), returns at most one match.
++// For soundIndex lookups, iterates all matches via callback.
++
++typedef void (*InstanceAction)(PspSoundInstance* sfx, PspMusicStream* music, void* userData);
++
++static void forEachInstance(PspAudioSystem* psp, int32_t soundOrInstance, InstanceAction action, void* userData) {
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        // MUS stream resource index: match by soundIndex on music streams
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == soundOrInstance) {
++                action(nullptr, &psp->musicStreams[i], userData);
++            }
++        }
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        // Lookup by instance ID
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr) {
++            action(sfx, nullptr, userData);
++            return;
++        }
++        PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++        if (music != nullptr) {
++            action(nullptr, music, userData);
++            return;
++        }
++    } else {
++        // Lookup by sound index -- apply to all matching
++        repeat(MAX_PSP_SOUND_INSTANCES, i) {
++            if (psp->instances[i].active && psp->instances[i].soundIndex == soundOrInstance) {
++                action(&psp->instances[i], nullptr, userData);
++            }
++        }
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == soundOrInstance) {
++                action(nullptr, &psp->musicStreams[i], userData);
++            }
++        }
++    }
++}
++
++static void actionStop(PspSoundInstance* sfx, PspMusicStream* music, MAYBE_UNUSED void* userData) {
++    if (sfx != nullptr) sfx->active = false;
++    if (music != nullptr) music->active = false;
++}
++
++static void actionPause(PspSoundInstance* sfx, PspMusicStream* music, MAYBE_UNUSED void* userData) {
++    if (sfx != nullptr) sfx->paused = true;
++    if (music != nullptr) music->paused = true;
++}
++
++static void actionResume(PspSoundInstance* sfx, PspMusicStream* music, MAYBE_UNUSED void* userData) {
++    if (sfx != nullptr) sfx->paused = false;
++    if (music != nullptr) music->paused = false;
++}
++
++typedef struct {
++    float gain;
++    uint32_t timeMs;
++} GainParams;
++
++static void actionSetGain(PspSoundInstance* sfx, PspMusicStream* music, void* userData) {
++    GainParams* params = (GainParams*) userData;
++    float gain = params->gain;
++    uint32_t timeMs = params->timeMs;
++
++    if (sfx != nullptr) {
++        if (timeMs == 0) {
++            sfx->currentGain = gain;
++            sfx->targetGain = gain;
++            sfx->fadeTimeRemaining = 0.0f;
++        } else {
++            sfx->startGain = sfx->currentGain;
++            sfx->targetGain = gain;
++            sfx->fadeTotalTime = (float) timeMs / 1000.0f;
++            sfx->fadeTimeRemaining = sfx->fadeTotalTime;
++        }
++    }
++    if (music != nullptr) {
++        if (timeMs == 0) {
++            music->currentGain = gain;
++            music->targetGain = gain;
++            music->fadeTimeRemaining = 0.0f;
++        } else {
++            music->startGain = music->currentGain;
++            music->targetGain = gain;
++            music->fadeTotalTime = (float) timeMs / 1000.0f;
++            music->fadeTimeRemaining = music->fadeTotalTime;
++        }
++    }
++}
++
++static void actionSetPitch(PspSoundInstance* sfx, PspMusicStream* music, void* userData) {
++    float pitch = *(float*) userData;
++    if (sfx != nullptr) sfx->pitch = pitch;
++    if (music != nullptr) music->pitch = pitch;
++}
++
++// ===[ Vtable: Stop/Pause/Resume/Gain/Pitch ]===
++
++static void pspStopSound(AudioSystem* audio, int32_t soundOrInstance) {
++    // logInfo("PSPAudioSystem: Stopping sound %d\n", soundOrInstance);
++    forEachInstance((PspAudioSystem*) audio, soundOrInstance, actionStop, nullptr);
++}
++
++static void pspSetSoundSpatial(AudioSystem* audio, int32_t instanceId, float x, float y, float z, float vx, float vy, float vz, float ref, float max, float factor) {
++    PspAudioSystem* psp = (PspAudioSystem*)audio;
++    PspSoundInstance* sfx = findSfxInstanceById(psp, instanceId);
++    PspMusicStream* music = findMusicStreamById(psp, instanceId);
++    if (sfx != nullptr) {
++        sfx->spatial = true;
++        sfx->spatialX = x; sfx->spatialY = y; sfx->spatialZ = z;
++        sfx->velocityX = vx; sfx->velocityY = vy; sfx->velocityZ = vz;
++        sfx->falloffRef = ref > 0 ? ref : 0.0001f;
++        sfx->falloffMax = max > 0 ? max : 0.0001f;
++        sfx->falloffFactor = factor;
++    }
++    if (music != nullptr) {
++        music->spatial = true;
++        music->spatialX = x; music->spatialY = y; music->spatialZ = z;
++        music->velocityX = vx; music->velocityY = vy; music->velocityZ = vz;
++        music->falloffRef = ref > 0 ? ref : 0.0001f;
++        music->falloffMax = max > 0 ? max : 0.0001f;
++        music->falloffFactor = factor;
++    }
++}
++
++static void pspSetListenerPosition(MAYBE_UNUSED AudioSystem* audio, MAYBE_UNUSED float x, MAYBE_UNUSED float y, MAYBE_UNUSED float z) {
++    // The mixer reads the listener coordinates stored in AudioSystem.
++}
++
++static void pspStopAll(AudioSystem* audio) {
++    // logInfo("PSPAudioSystem: Stopping all audios!\n");
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        psp->instances[i].active = false;
++    }
++    repeat(MAX_MUSIC_STREAMS, i) {
++        psp->musicStreams[i].active = false;
++    }
++}
++
++static bool pspIsPlaying(AudioSystem* audio, int32_t soundOrInstance) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        // MUS stream resource index: match by soundIndex on music streams
++        repeat(MAX_MUSIC_STREAMS, i) {
++            PspMusicStream* stream = &psp->musicStreams[i];
++            if (stream->active && stream->soundIndex == soundOrInstance && !stream->paused) return true;
++        }
++        return false;
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr) return !sfx->paused;
++        PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++        if (music != nullptr) return !music->paused;
++        return false;
++    } else {
++        repeat(MAX_PSP_SOUND_INSTANCES, i) {
++            PspSoundInstance* inst = &psp->instances[i];
++            if (inst->active && inst->soundIndex == soundOrInstance && !inst->paused) return true;
++        }
++        repeat(MAX_MUSIC_STREAMS, i) {
++            PspMusicStream* stream = &psp->musicStreams[i];
++            if (stream->active && stream->soundIndex == soundOrInstance && !stream->paused) return true;
++        }
++        return false;
++    }
++}
++
++static void pspPauseSound(AudioSystem* audio, int32_t soundOrInstance) {
++    // logInfo("PSPAudioSystem: Pausing sound %d\n", soundOrInstance);
++    forEachInstance((PspAudioSystem*) audio, soundOrInstance, actionPause, nullptr);
++}
++
++static void pspResumeSound(AudioSystem* audio, int32_t soundOrInstance) {
++    // logInfo("PSPAudioSystem: Resuming sound %d\n", soundOrInstance);
++    forEachInstance((PspAudioSystem*) audio, soundOrInstance, actionResume, nullptr);
++}
++
++static void pspPauseAll(AudioSystem* audio) {
++    // logInfo("PSPAudioSystem: Pausing all sounds!\n");
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        if (psp->instances[i].active) psp->instances[i].paused = true;
++    }
++    repeat(MAX_MUSIC_STREAMS, i) {
++        if (psp->musicStreams[i].active) psp->musicStreams[i].paused = true;
++    }
++}
++
++static void pspResumeAll(AudioSystem* audio) {
++    // logInfo("PSPAudioSystem: Resuming all sounds!\n");
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    repeat(MAX_PSP_SOUND_INSTANCES, i) {
++        if (psp->instances[i].active) psp->instances[i].paused = false;
++    }
++    repeat(MAX_MUSIC_STREAMS, i) {
++        if (psp->musicStreams[i].active) psp->musicStreams[i].paused = false;
++    }
++}
++
++static void pspSetSoundGain(AudioSystem* audio, int32_t soundOrInstance, float gain, uint32_t timeMs) {
++    GainParams params = { .gain = gain, .timeMs = timeMs };
++    forEachInstance((PspAudioSystem*) audio, soundOrInstance, actionSetGain, &params);
++}
++
++static void pspSetGroupGain(AudioSystem* audio, int32_t groupIndex, float gain, uint32_t timeMs) {
++    AudioSystem_setGroupGain(audio, groupIndex, gain, timeMs);
++}
++
++static float pspGetSoundGain(AudioSystem* audio, int32_t soundOrInstance) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == soundOrInstance) return psp->musicStreams[i].currentGain;
++        }
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr) return sfx->currentGain;
++        PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++        if (music != nullptr) return music->currentGain;
++    } else {
++        repeat(MAX_PSP_SOUND_INSTANCES, i) {
++            if (psp->instances[i].active && psp->instances[i].soundIndex == soundOrInstance) return psp->instances[i].currentGain;
++        }
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == soundOrInstance) return psp->musicStreams[i].currentGain;
++        }
++    }
++    return 0.0f;
++}
++
++static void pspSetSoundPitch(AudioSystem* audio, int32_t soundOrInstance, float pitch) {
++    // logInfo("PSPAudioSystem: Setting pitch of sound %d to %f\n", soundOrInstance, pitch);
++    forEachInstance((PspAudioSystem*) audio, soundOrInstance, actionSetPitch, &pitch);
++}
++
++static float pspGetSoundPitch(AudioSystem* audio, int32_t soundOrInstance) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == soundOrInstance) return psp->musicStreams[i].pitch;
++        }
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr) return sfx->pitch;
++        PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++        if (music != nullptr) return music->pitch;
++    } else {
++        repeat(MAX_PSP_SOUND_INSTANCES, i) {
++            if (psp->instances[i].active && psp->instances[i].soundIndex == soundOrInstance) return psp->instances[i].pitch;
++        }
++        repeat(MAX_MUSIC_STREAMS, i) {
++            if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == soundOrInstance) return psp->musicStreams[i].pitch;
++        }
++    }
++    return 1.0f;
++}
++
++static float pspGetTrackPosition(AudioSystem* audio, int32_t soundOrInstance) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        // MUS stream resource index
++        repeat(MAX_MUSIC_STREAMS, i) {
++            PspMusicStream* stream = &psp->musicStreams[i];
++            if (stream->active && stream->soundIndex == soundOrInstance) {
++                uint32_t bytesConsumed = stream->fileOffset - stream->fileStartOffset;
++                uint32_t samplesConsumed = bytesConsumed;
++                return (float) samplesConsumed / (float) getMusicStreamSampleRate(psp, stream);
++            }
++        }
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr && sfx->audoIndex < psp->audoEntryCount) {
++            return (float) sfx->positionInt / (float) psp->audoEntries[sfx->audoIndex].sampleRate;
++        }
++        PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++        if (music != nullptr) {
++            uint32_t bytesConsumed = music->fileOffset - music->fileStartOffset;
++            uint32_t samplesConsumed = bytesConsumed;
++            return (float) samplesConsumed / (float) getMusicStreamSampleRate(psp, music);
++        }
++    } else {
++        repeat(MAX_PSP_SOUND_INSTANCES, i) {
++            PspSoundInstance* inst = &psp->instances[i];
++            if (inst->active && inst->soundIndex == soundOrInstance && inst->audoIndex < psp->audoEntryCount) {
++                return (float) inst->positionInt / (float) psp->audoEntries[inst->audoIndex].sampleRate;
++            }
++        }
++        repeat(MAX_MUSIC_STREAMS, i) {
++            PspMusicStream* stream = &psp->musicStreams[i];
++            if (stream->active && stream->soundIndex == soundOrInstance) {
++                uint32_t bytesConsumed = stream->fileOffset - stream->fileStartOffset;
++                uint32_t samplesConsumed = bytesConsumed;
++                return (float) samplesConsumed / (float) getMusicStreamSampleRate(psp, stream);
++            }
++        }
++    }
++    return 0.0f;
++}
++
++// Seek a music stream to a position in seconds
++static void seekMusicStream(PspAudioSystem* psp, PspMusicStream* music, float positionSeconds) {
++    float sampleRate = (float) getMusicStreamSampleRate(psp, music);
++    uint32_t targetSample = (uint32_t) (positionSeconds * sampleRate);
++    // mu-law: one byte per sample
++    uint32_t byteOffset = targetSample;
++    uint32_t maxBytes = music->fileEndOffset - music->fileStartOffset;
++    if (byteOffset > maxBytes) byteOffset = maxBytes;
++
++    // Reset decoder state and seek
++    music->fileOffset = music->fileStartOffset + byteOffset;
++    music->decoderPredictor = 0;
++    music->decoderStepIndex = 0;
++    music->endOfTrack = false;
++    music->readPosition = 0;
++
++    // Re-fill both buffers from the new position
++    streamFillBuffer(psp, music, 0);
++    streamFillBuffer(psp, music, 1);
++    music->activeBuffer = 0;
++    music->needsRefill = false;
++}
++
++static void pspSetTrackPosition(AudioSystem* audio, int32_t soundOrInstance, float positionSeconds) {
++    // logInfo("PSPAudioSystem: Setting track position of sound %d to %f\n", soundOrInstance, positionSeconds);
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        // MUS stream resource index
++        repeat(MAX_MUSIC_STREAMS, i) {
++            PspMusicStream* stream = &psp->musicStreams[i];
++            if (stream->active && stream->soundIndex == soundOrInstance) {
++                seekMusicStream(psp, stream, positionSeconds);
++                return;
++            }
++        }
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        // SFX track position
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr && sfx->audoIndex < psp->audoEntryCount) {
++            float sampleRate = (float) psp->audoEntries[sfx->audoIndex].sampleRate;
++            sfx->positionInt = (uint32_t) (positionSeconds * sampleRate);
++            sfx->positionFrac = 0;
++            if (sfx->positionInt >= sfx->totalSamples) {
++                sfx->positionInt = sfx->totalSamples > 0 ? sfx->totalSamples - 1 : 0;
++            }
++            return;
++        }
++        // Music stream seek: reset decoder and re-seek
++        PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++        if (music != nullptr) {
++            seekMusicStream(psp, music, positionSeconds);
++        }
++    } else {
++        // By sound index (apply to first match)
++        repeat(MAX_PSP_SOUND_INSTANCES, i) {
++            PspSoundInstance* inst = &psp->instances[i];
++            if (inst->active && inst->soundIndex == soundOrInstance && inst->audoIndex < psp->audoEntryCount) {
++                float sampleRate = (float) psp->audoEntries[inst->audoIndex].sampleRate;
++                inst->positionInt = (uint32_t) (positionSeconds * sampleRate);
++                inst->positionFrac = 0;
++                if (inst->positionInt >= inst->totalSamples) {
++                    inst->positionInt = inst->totalSamples > 0 ? inst->totalSamples - 1 : 0;
++                }
++                return;
++            }
++        }
++    }
++}
++
++// Total length of a sound in seconds. Looks up the AUDO or MUS entry's decoded sampleCount and divides by sampleRate.
++static float pspGetSoundLength(AudioSystem* audio, int32_t soundOrInstance) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++
++    int32_t audoIndex = -1;
++    int32_t musIndex = -1;
++
++    if (soundOrInstance >= PSP_AUDIO_STREAM_INDEX_BASE) {
++        musIndex = soundOrInstance - PSP_AUDIO_STREAM_INDEX_BASE;
++    } else if (soundOrInstance >= PSP_SOUND_INSTANCE_ID_BASE) {
++        PspSoundInstance* sfx = findSfxInstanceById(psp, soundOrInstance);
++        if (sfx != nullptr) {
++            audoIndex = sfx->audoIndex;
++        } else {
++            PspMusicStream* music = findMusicStreamById(psp, soundOrInstance);
++            if (music != nullptr && music->soundIndex >= PSP_AUDIO_STREAM_INDEX_BASE) {
++                musIndex = music->soundIndex - PSP_AUDIO_STREAM_INDEX_BASE;
++            }
++        }
++    } else {
++        // SOND resource index — map to AUDO via the SOND entry
++        if (psp->sondEntryCount > (uint32_t) soundOrInstance) {
++            uint16_t mapped = psp->sondEntries[soundOrInstance].audoIndex;
++            if (mapped != 0xFFFF) audoIndex = mapped;
++        }
++    }
++
++    if (psp->audoEntryCount > (uint32_t) audoIndex) {
++        if (audoIndex >= 0) {
++            PspAudoEntry* audo = &psp->audoEntries[audoIndex];
++            if (audo->sampleRate == 0 || audo->sampleCount == 0) return 0.0f;
++            return (float) audo->sampleCount / (float) audo->sampleRate;
++        }
++        if (musIndex >= 0) {
++            PspMusEntry* mus = &psp->musEntries[musIndex];
++            if (mus->sampleRate == 0 || mus->sampleCount == 0) return 0.0f;
++            return (float) mus->sampleCount / (float) mus->sampleRate;
++        }
++    }
++    return 0.0f;
++}
++
++static void pspSetMasterGain(AudioSystem* audio, float gain) {
++    // logInfo("PSPAudioSystem: Setting master gain to %f\n", gain);
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    psp->masterGain = gain;
++}
++
++static void pspSetMasterGainForListener(AudioSystem* audio, float gain, int32_t id) {
++    if (id != 0) return;
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    psp->masterGain = gain;
++}
++
++static void pspSetChannelCount(MAYBE_UNUSED AudioSystem* audio, MAYBE_UNUSED int32_t count) {
++    // No-op: software mixer handles all channels internally
++}
++
++static void pspGroupLoad(MAYBE_UNUSED AudioSystem* audio, MAYBE_UNUSED int32_t groupIndex) {
++    // No-op: all audio is available from SOUNDS.BIN
++}
++
++static bool pspGroupIsLoaded(MAYBE_UNUSED AudioSystem* audio, MAYBE_UNUSED int32_t groupIndex) {
++    return true;
++}
++
++static int32_t pspCreateStream(AudioSystem* audio, const char* filename) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++    if (!psp->initialized) return -1;
++
++    // Look up the filename in the MUS string table
++    const char* base = strrchr(filename, '/');
++    base = base != nullptr ? base + 1 : filename;
++    for (int i = 0; psp->musEntryCount > i; i++) {
++        if (strcasecmp(psp->musEntries[i].name, base) == 0) {
++            int32_t streamIndex = PSP_AUDIO_STREAM_INDEX_BASE + i;
++            logInfo("PSPAudioSystem: Created stream %" PRId32 " for '%s'\n", streamIndex, filename);
++            return streamIndex;
++        }
++    }
++
++    logWarn("PSPAudioSystem: audio_create_stream: '%s' not found in MUS entries\n", filename);
++    return -1;
++}
++
++static bool pspDestroyStream(AudioSystem* audio, int32_t streamIndex) {
++    PspAudioSystem* psp = (PspAudioSystem*) audio;
++
++    // Stop all music streams that were playing this stream
++    repeat(MAX_MUSIC_STREAMS, i) {
++        if (psp->musicStreams[i].active && psp->musicStreams[i].soundIndex == streamIndex) {
++            psp->musicStreams[i].active = false;
++        }
++    }
++
++    return true;
++}
++
++// ===[ Vtable ]===
++
++static AudioSystemVtable pspAudioSystemVtable;
++
++// Every entry point runs under the mixer mutex (the lock is recursive, so wrappers may nest)
++#define LOCKED_VOID(name, params, args) \
++    static void name##Locked params { lockAudio((PspAudioSystem*) audio); name args; unlockAudio((PspAudioSystem*) audio); }
++#define LOCKED_RET(type, name, params, args) \
++    static type name##Locked params { lockAudio((PspAudioSystem*) audio); type r = name args; unlockAudio((PspAudioSystem*) audio); return r; }
++
++LOCKED_VOID(pspUpdate, (AudioSystem* audio, float deltaTime), (audio, deltaTime))
++LOCKED_RET(int32_t, pspPlaySound, (AudioSystem* audio, int32_t soundIndex, int32_t priority, bool loop), (audio, soundIndex, priority, loop))
++LOCKED_VOID(pspSetSoundSpatial, (AudioSystem* audio, int32_t instanceId, float x, float y, float z, float vx, float vy, float vz, float ref, float max, float factor), (audio, instanceId, x, y, z, vx, vy, vz, ref, max, factor))
++LOCKED_VOID(pspStopSound, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspStopAll, (AudioSystem* audio), (audio))
++LOCKED_RET(bool, pspIsPlaying, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspPauseSound, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspResumeSound, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspPauseAll, (AudioSystem* audio), (audio))
++LOCKED_VOID(pspResumeAll, (AudioSystem* audio), (audio))
++LOCKED_VOID(pspSetSoundGain, (AudioSystem* audio, int32_t soundOrInstance, float gain, uint32_t timeMs), (audio, soundOrInstance, gain, timeMs))
++LOCKED_RET(float, pspGetSoundGain, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspSetSoundPitch, (AudioSystem* audio, int32_t soundOrInstance, float pitch), (audio, soundOrInstance, pitch))
++LOCKED_RET(float, pspGetSoundPitch, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_RET(float, pspGetTrackPosition, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspSetTrackPosition, (AudioSystem* audio, int32_t soundOrInstance, float positionSeconds), (audio, soundOrInstance, positionSeconds))
++LOCKED_RET(float, pspGetSoundLength, (AudioSystem* audio, int32_t soundOrInstance), (audio, soundOrInstance))
++LOCKED_VOID(pspSetMasterGain, (AudioSystem* audio, float gain), (audio, gain))
++LOCKED_VOID(pspSetMasterGainForListener, (AudioSystem* audio, float gain, int32_t id), (audio, gain, id))
++LOCKED_VOID(pspSetGroupGain, (AudioSystem* audio, int32_t groupIndex, float gain, uint32_t timeMs), (audio, groupIndex, gain, timeMs))
++LOCKED_RET(int32_t, pspCreateStream, (AudioSystem* audio, const char* filename), (audio, filename))
++LOCKED_RET(bool, pspDestroyStream, (AudioSystem* audio, int32_t streamIndex), (audio, streamIndex))
++
++// ===[ Lifecycle ]===
++
++PspAudioSystem* PspAudioSystem_create(const char* dataWinPath) {
++    PspAudioSystem* psp = safeCalloc(1, sizeof(PspAudioSystem));
++    psp->mutex = -1;
++    // SOUNDBNK.BIN and SOUNDS.BIN live next to data.win
++    const char* slash = strrchr(dataWinPath, '/');
++    size_t dirLen = slash != nullptr ? (size_t) (slash - dataWinPath + 1) : 0;
++    psp->baseDir = safeMalloc(dirLen + 1);
++    memcpy(psp->baseDir, dataWinPath, dirLen);
++    psp->baseDir[dirLen] = '\0';
++    pspAudioSystemVtable.init = pspInit;
++    pspAudioSystemVtable.destroy = pspDestroy;
++    pspAudioSystemVtable.update = pspUpdateLocked;
++    pspAudioSystemVtable.playSound = pspPlaySoundLocked;
++    pspAudioSystemVtable.setSoundSpatial = pspSetSoundSpatialLocked;
++    pspAudioSystemVtable.setListenerPosition = pspSetListenerPosition;
++    pspAudioSystemVtable.stopSound = pspStopSoundLocked;
++    pspAudioSystemVtable.stopAll = pspStopAllLocked;
++    pspAudioSystemVtable.isPlaying = pspIsPlayingLocked;
++    pspAudioSystemVtable.pauseSound = pspPauseSoundLocked;
++    pspAudioSystemVtable.resumeSound = pspResumeSoundLocked;
++    pspAudioSystemVtable.pauseAll = pspPauseAllLocked;
++    pspAudioSystemVtable.resumeAll = pspResumeAllLocked;
++    pspAudioSystemVtable.suspend = pspPauseAllLocked;
++    pspAudioSystemVtable.resume = pspResumeAllLocked;
++    pspAudioSystemVtable.setSoundGain = pspSetSoundGainLocked;
++    pspAudioSystemVtable.getSoundGain = pspGetSoundGainLocked;
++    pspAudioSystemVtable.setSoundPitch = pspSetSoundPitchLocked;
++    pspAudioSystemVtable.getSoundPitch = pspGetSoundPitchLocked;
++    pspAudioSystemVtable.getTrackPosition = pspGetTrackPositionLocked;
++    pspAudioSystemVtable.setTrackPosition = pspSetTrackPositionLocked;
++    pspAudioSystemVtable.getSoundLength = pspGetSoundLengthLocked;
++    pspAudioSystemVtable.setMasterGain = pspSetMasterGainLocked;
++    pspAudioSystemVtable.setMasterGainForListener = pspSetMasterGainForListenerLocked;
++    pspAudioSystemVtable.setChannelCount = pspSetChannelCount;
++    pspAudioSystemVtable.setGroupGain = pspSetGroupGainLocked;
++    pspAudioSystemVtable.groupLoad = pspGroupLoad;
++    pspAudioSystemVtable.groupIsLoaded = pspGroupIsLoaded;
++    pspAudioSystemVtable.createStream = pspCreateStreamLocked;
++    pspAudioSystemVtable.destroyStream = pspDestroyStreamLocked;
++    psp->base.vtable = &pspAudioSystemVtable;
++    psp->masterGain = 1.0f;
++    return psp;
++}
+diff --git a/src/audio/psp/psp_audio_system.h b/src/audio/psp/psp_audio_system.h
+new file mode 100644
+index 0000000..1d9122e
+--- /dev/null
++++ b/src/audio/psp/psp_audio_system.h
+@@ -0,0 +1,199 @@
++#ifndef _BS_PSP_AUDIO_SYSTEM_H_
++#define _BS_PSP_AUDIO_SYSTEM_H_
++
++#include "common.h"
++#include "audio_system.h"
++
++#include <stdint.h>
++#include <stdbool.h>
++#include "stdio_compat.h"
++#include <pspkernel.h>
++
++#define MAX_PSP_SOUND_INSTANCES 64
++#define PSP_SOUND_INSTANCE_ID_BASE 100000
++#define LRU_CACHE_SIZE 64
++#define MIX_BUFFER_SAMPLES 512
++#define PSP_AUDIO_OUTPUT_FREQ 22050
++
++// Streaming music: read mu-law in chunks, double-buffered
++// Each buffer holds STREAM_DECODE_SAMPLES decoded PCM samples
++#define MAX_MUSIC_STREAMS 4
++#define PSP_AUDIO_STREAM_INDEX_BASE 300000
++#define STREAM_DECODE_SAMPLES 8192 // samples per buffer, read from SOUNDS.BIN as one mu-law byte each
++
++// Maximum size of a single cached SFX (mu-law, 1 byte per sample: ~6 s). Anything larger is streamed.
++#define PSP_SFX_CACHE_MAX_BYTES (128 * 1024)
++// Total budget of the SFX cache (part of the 23 MB memory budget, see src/psp/main.c)
++#define PSP_SFX_CACHE_BUDGET_BYTES (768 * 1024)
++
++// ===[ SOUNDBNK.BIN Structs ]===
++
++typedef struct {
++    uint16_t audoIndex; // index into AUDO table, 0xFFFF = unmapped
++    uint32_t flags;
++    int16_t volume;     // fixed-point: original float * 256
++    int16_t pitch;      // fixed-point: original float * 256
++} PspSondEntry;
++
++typedef struct {
++    uint32_t dataOffset; // byte offset in SOUNDS.BIN
++    uint32_t dataSize;   // bytes in SOUNDS.BIN
++    uint16_t sampleRate;
++    uint8_t channels;
++    uint8_t bitsPerSample;
++    uint8_t format;      // 0=PCM, 1=IMA ADPCM
++    uint32_t sampleCount; // decoded samples per channel; length in seconds = sampleCount / sampleRate
++} PspAudoEntry;
++
++// ===[ SOUNDBNK.BIN MUS (Streamed Music) Structs ]===
++
++#define MAX_MUS_ENTRIES 256
++
++typedef struct {
++    char* name;              // path string (e.g. "mus/field_of_hopes.ogg")
++    uint32_t dataOffset;     // byte offset in SOUNDS.BIN
++    uint32_t dataSize;       // bytes in SOUNDS.BIN
++    uint16_t sampleRate;
++    uint8_t channels;
++    uint8_t format;          // 0=PCM, 1=IMA ADPCM
++    uint32_t sampleCount;    // decoded samples per channel; length in seconds = sampleCount / sampleRate
++} PspMusEntry;
++
++// ===[ LRU Decoded PCM Cache ]===
++
++typedef struct {
++    int32_t audoIndex;         // -1 = empty slot
++    uint8_t* pcmData;          // mu-law samples
++    uint32_t pcmSampleCount;   // number of mono samples
++    uint32_t pcmDataBytes;
++    uint32_t lastAccessCounter;
++} DecodedPcmEntry;
++
++// ===[ Sound Instance ]===
++
++typedef struct {
++    bool active;
++    int32_t soundIndex;   // SOND resource index
++    int32_t audoIndex;    // AUDO resource index
++    int32_t instanceId;   // unique ID returned to GML
++    int32_t priority;
++    bool loop;
++    bool paused;
++
++    // Playback position (32.32 fixed-point for fractional sample stepping)
++    uint32_t positionInt;
++    uint32_t positionFrac;
++    uint32_t totalSamples;
++
++    // Pitch
++    float pitch;          // runtime pitch set by GML
++    float sondPitch;      // SOND resource pitch (fixed-point / 256)
++
++    // Gain / volume
++    float currentGain;
++    float targetGain;
++    float startGain;
++    float fadeTimeRemaining;
++    float fadeTotalTime;
++    float sondVolume;     // SOND resource volume (fixed-point / 256)
++    bool spatial;
++    float spatialX, spatialY, spatialZ;
++    float velocityX, velocityY, velocityZ;
++    float falloffRef, falloffMax, falloffFactor;
++} PspSoundInstance;
++
++// ===[ Streaming Music Instance ]===
++
++typedef struct {
++    bool active;
++    int32_t soundIndex;
++    int32_t audoIndex;
++    int32_t instanceId;
++    int32_t priority;
++    bool loop;
++    bool paused;
++
++    // Gain / volume (same fields as PspSoundInstance)
++    float currentGain;
++    float targetGain;
++    float startGain;
++    float fadeTimeRemaining;
++    float fadeTotalTime;
++    float sondVolume;
++    float pitch;
++    float sondPitch;
++    bool spatial;
++    float spatialX, spatialY, spatialZ;
++    float velocityX, velocityY, velocityZ;
++    float falloffRef, falloffMax, falloffFactor;
++
++    // ADPCM file streaming state
++    uint32_t fileOffset;      // current read position in SOUNDS.BIN
++    uint32_t fileStartOffset; // start offset of this track in SOUNDS.BIN
++    uint32_t fileEndOffset;   // end offset (fileStartOffset + dataSize)
++
++    // IMA ADPCM decoder state (persists across chunks)
++    int32_t decoderPredictor;
++    int32_t decoderStepIndex;
++
++    // Double-buffered decoded PCM
++    int16_t buffers[2][STREAM_DECODE_SAMPLES];
++    uint32_t bufferSampleCount[2]; // actual samples decoded in each buffer (may be < STREAM_DECODE_SAMPLES at end of track)
++    int activeBuffer;              // which buffer the mixer is reading from (0 or 1)
++    uint32_t readPosition;         // integer sample position within the active buffer
++    uint32_t readPositionFrac;     // fractional part (32-bit) for pitch resampling
++    bool needsRefill;              // true when the back buffer needs to be filled
++    bool endOfTrack;               // true when we've read all ADPCM data
++} PspMusicStream;
++
++// ===[ PSP Audio System ]===
++
++typedef struct {
++    AudioSystem base;
++
++    // SOUNDBNK.BIN index
++    uint16_t sondEntryCount;
++    uint16_t audoEntryCount;
++    uint16_t musEntryCount;
++    PspSondEntry* sondEntries;
++    PspAudoEntry* audoEntries;
++    PspMusEntry* musEntries;
++
++    // SOUNDS.BIN file handle (streamed on demand, not loaded into RAM)
++    FILE* soundsFile;
++
++    // LRU decoded PCM cache (for short embedded SFX)
++    DecodedPcmEntry cacheEntries[LRU_CACHE_SIZE];
++    uint32_t cacheAccessCounter;
++
++    // SFX instance slots (embedded sounds, fully decoded in LRU cache)
++    PspSoundInstance instances[MAX_PSP_SOUND_INSTANCES];
++    int32_t nextInstanceCounter;
++
++    // Streaming music slots (non-embedded sounds, double-buffered from disc)
++    PspMusicStream musicStreams[MAX_MUSIC_STREAMS];
++
++    // Mixer output buffers (stereo interleaved), double-buffered for the SRC channel
++    int16_t outputBuffers[2][MIX_BUFFER_SAMPLES * 2] __attribute__((aligned(64)));
++
++    // Mixer accumulator (int32 mono; duplicated to L/R at clamp step)
++    int32_t mixAccum[MIX_BUFFER_SAMPLES];
++
++    float masterGain;
++    bool initialized;
++
++    char* baseDir;          // folder of data.win, where SOUNDBNK.BIN and SOUNDS.BIN are
++    uint32_t cacheBytes;    // bytes held by cacheEntries
++    uint32_t resumeSeen;    // pspResumeCount when soundsFile was opened
++    SceUID thread;
++    volatile bool threadRunning;
++    SceLwMutexWorkarea lwMutex;
++    int32_t mutex;          // -1 until lwMutex is created
++} PspAudioSystem;
++
++PspAudioSystem* PspAudioSystem_create(const char* dataWinPath);
++
++// Bytes leidos de SOUNDS.BIN hasta ahora (para el log del backend)
++uint32_t PspAudioSystem_diskBytes(void);
++
++#endif /* _BS_PSP_AUDIO_SYSTEM_H_ */
+diff --git a/src/backends/psp.c b/src/backends/psp.c
+new file mode 100644
+index 0000000..6007799
+--- /dev/null
++++ b/src/backends/psp.c
+@@ -0,0 +1,188 @@
++#include "common.h"
++#include "platformdefs.h"
++#include "gettime.h"
++#include "runner.h"
++#include "runner_keyboard.h"
++#include "runner_mouse.h"
++
++#include "gu_renderer.h"
++#include "psp_power.h"
++#include "data_win.h"
++#ifdef USE_PSP_AUDIO
++#include "psp_audio_system.h"
++#endif
++
++#include <pspkernel.h>
++#include <pspctrl.h>
++#include <malloc.h>
++
++// PSP windowing backend: input from sceCtrl; presenting frames is up to the sceGu renderer.
++
++#define PSP_SCREEN_WIDTH 480
++#define PSP_SCREEN_HEIGHT 272
++#define ANALOG_DEADZONE 48
++// Must match PSP_HEAP_SIZE_KB in src/psp/main.c
++#define PSP_HEAP_BUDGET_KB (20 * 1024)
++
++extern volatile bool pspExitRequested;
++
++static Runner* g_runner = NULL;
++static int32_t g_width = PSP_SCREEN_WIDTH;
++static int32_t g_height = PSP_SCREEN_HEIGHT;
++static uint32_t g_prevButtons = 0;
++
++// Undertale/GameMaker default controls: arrows to move, Z confirm, X cancel, C menu (Start and Triangle both open it)
++static const struct {
++    uint32_t button;
++    int32_t gmlKey;
++} BUTTON_MAP[] = {
++    { PSP_CTRL_UP,       VK_UP },
++    { PSP_CTRL_DOWN,     VK_DOWN },
++    { PSP_CTRL_LEFT,     VK_LEFT },
++    { PSP_CTRL_RIGHT,    VK_RIGHT },
++    { PSP_CTRL_CROSS,    'Z' },
++    { PSP_CTRL_CIRCLE,   'X' },
++    { PSP_CTRL_TRIANGLE, 'C' },
++    { PSP_CTRL_START,    'C' },
++    { PSP_CTRL_SQUARE,   VK_SHIFT },
++    { PSP_CTRL_SELECT,   VK_ESCAPE },
++};
++
++bool platformInit(int32_t reqW, int32_t reqH, const char* title, bool headless) {
++    (void) reqW;
++    (void) reqH;
++    (void) title;
++    (void) headless;
++    sceCtrlSetSamplingCycle(0);
++    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
++    logInfo("PSP platform backend: %dx%d\n", g_width, g_height);
++    return true;
++}
++
++void platformExit(void) {
++}
++
++bool platformGetWindowSize(int32_t* outW, int32_t* outH) {
++    if (!outW || !outH) return false;
++    *outW = g_width;
++    *outH = g_height;
++    return true;
++}
++
++bool platformGetScaledWindowSize(int32_t* outW, int32_t* outH) {
++    return platformGetWindowSize(outW, outH);
++}
++
++void platformSetWindowSize(int32_t width, int32_t height) {
++    (void) width;
++    (void) height;
++}
++
++void platformInitFunctions(Runner* runner) {
++    g_runner = runner;
++    runner->setCursor = NULL;
++    runner->currentCursor = GML_CR_DEFAULT;
++}
++
++void platformSetWindowTitle(const char* title) {
++    (void) title;
++}
++
++void platformGetMousePos(double* xPos, double* yPos) {
++    if (xPos) *xPos = 0.0;
++    if (yPos) *yPos = 0.0;
++}
++
++void platformSwapBuffers(void) {
++    GuRenderer_present();
++
++    // Status line in the log every 5 seconds
++    static uint32_t frames = 0;
++    static uint64_t windowStart = 0;
++    uint64_t now = nowNanos();
++    frames++;
++    if (now - windowStart < 5000000000ull)
++        return;
++
++    struct mallinfo mi = mallinfo();
++    static uint32_t prevLoads = 0, prevBytes = 0, prevSyncs = 0, prevAudio = 0, prevBinds = 0;
++    static uint32_t minFree = 0xFFFFFFFF;
++    if ((uint32_t) mi.fordblks < minFree) minFree = (uint32_t) mi.fordblks;
++    uint32_t loads = GuRenderer_diskLoads(), bytes = GuRenderer_diskBytes(), syncs = GuRenderer_forcedSyncs();
++    uint32_t binds = GuRenderer_pageBinds();
++    uint32_t audio = 0;
++#ifdef USE_PSP_AUDIO
++    audio = PspAudioSystem_diskBytes();
++#endif
++    uint32_t hits = GuRenderer_pageHits(), misses = GuRenderer_pageMisses();
++    logInfo("PSP: %u FPS, room %s, heap %d/%d KB (free %d, min %u), texcache %u+%u VRAM/%u KB, tex %u (+%u, +%u KB), audio +%u KB, binds +%u, hit %u/%u, syncs %u (+%u), oom %u\n",
++            (unsigned) (frames / 5), g_runner != NULL && g_runner->currentRoom != NULL ? g_runner->currentRoom->name : "-",
++            mi.uordblks / 1024, PSP_HEAP_BUDGET_KB, mi.fordblks / 1024, (unsigned) (minFree / 1024),
++            (unsigned) (GuRenderer_cacheBytes() / 1024), (unsigned) (GuRenderer_vramBytes() / 1024), (unsigned) (GuRenderer_cacheLimit() / 1024),
++            (unsigned) loads, (unsigned) (loads - prevLoads), (unsigned) ((bytes - prevBytes) / 1024),
++            (unsigned) ((audio - prevAudio) / 1024), (unsigned) (binds - prevBinds),
++            (unsigned) hits, (unsigned) (hits + misses), (unsigned) syncs, (unsigned) (syncs - prevSyncs),
++            (unsigned) GuRenderer_oomCount());
++    prevLoads = loads; prevBytes = bytes; prevSyncs = syncs; prevAudio = audio; prevBinds = binds;
++    minFree = 0xFFFFFFFF;
++    frames = 0;
++    windowStart = now;
++}
++
++void* platformGetProcAddress(const char* name) {
++    (void) name;
++    return NULL;
++}
++
++bool platformHandleEvents(void) {
++    // After sleep, data.win (kept open to load rooms on demand) must be reopened
++    static uint32_t resumeSeen = 0;
++    if (resumeSeen != pspResumeCount && g_runner != NULL && g_runner->dataWin != NULL && g_runner->dataWin->lazyLoadFile != NULL) {
++        resumeSeen = pspResumeCount;
++        fclose(g_runner->dataWin->lazyLoadFile);
++        g_runner->dataWin->lazyLoadFile = fopen(pspDataWinPath, "rb");
++        if (g_runner->dataWin->lazyLoadFile == NULL) logError("PSP: Could not reopen %s after resume\n", pspDataWinPath);
++        else logInfo("PSP: Reopened %s after resume\n", pspDataWinPath);
++    }
++
++    SceCtrlData pad;
++    sceCtrlPeekBufferPositive(&pad, 1);
++
++    uint32_t buttons = pad.Buttons;
++    // The analog stick doubles as the d-pad
++    if (pad.Lx < 128 - ANALOG_DEADZONE) buttons |= PSP_CTRL_LEFT;
++    if (pad.Lx > 128 + ANALOG_DEADZONE) buttons |= PSP_CTRL_RIGHT;
++    if (pad.Ly < 128 - ANALOG_DEADZONE) buttons |= PSP_CTRL_UP;
++    if (pad.Ly > 128 + ANALOG_DEADZONE) buttons |= PSP_CTRL_DOWN;
++
++    if (buttons != g_prevButtons && g_runner != NULL) {
++        // Several buttons can share a key: a key is down while any of its buttons is held
++        const size_t count = sizeof(BUTTON_MAP) / sizeof(BUTTON_MAP[0]);
++        for (size_t i = 0; i < count; i++) {
++            bool firstForKey = true;
++            uint32_t keyButtons = 0;
++            for (size_t j = 0; j < count; j++) {
++                if (BUTTON_MAP[j].gmlKey != BUTTON_MAP[i].gmlKey) continue;
++                if (j < i) firstForKey = false;
++                keyButtons |= BUTTON_MAP[j].button;
++            }
++            if (!firstForKey) continue;
++            bool down = (buttons & keyButtons) != 0;
++            bool wasDown = (g_prevButtons & keyButtons) != 0;
++            if (down && !wasDown) RunnerKeyboard_onKeyDown(g_runner->keyboard, BUTTON_MAP[i].gmlKey);
++            if (!down && wasDown) RunnerKeyboard_onKeyUp(g_runner->keyboard, BUTTON_MAP[i].gmlKey);
++        }
++    }
++    g_prevButtons = buttons;
++
++    return pspExitRequested;
++}
++
++void platformSleepUntil(uint64_t time) {
++    int64_t remaining = (int64_t) time - (int64_t) nowNanos();
++    if (remaining > 1000000)
++        sceKernelDelayThread((SceUInt) ((remaining - 500000) / 1000));
++    while (nowNanos() < time) {
++        YIELD();
++    }
++}
+diff --git a/src/binary_reader.c b/src/binary_reader.c
+index 06a56f5..93a2d3a 100644
+--- a/src/binary_reader.c
++++ b/src/binary_reader.c
+@@ -17,6 +17,7 @@ void BinaryReader_setBuffer(BinaryReader* reader, uint8_t* buffer, size_t baseOf
+     reader->bufferBase = baseOffset;
+     reader->bufferSize = size;
+     reader->bufferPos = 0;
++    reader->outsideBuffer = false;
+ }
+ 
+ void BinaryReader_clearBuffer(BinaryReader* reader) {
+@@ -24,10 +25,15 @@ void BinaryReader_clearBuffer(BinaryReader* reader) {
+     reader->bufferBase = 0;
+     reader->bufferSize = 0;
+     reader->bufferPos = 0;
++    reader->outsideBuffer = false;
++}
++
++static inline bool readsFromBuffer(const BinaryReader* reader) {
++    return reader->buffer != nullptr && !reader->outsideBuffer;
+ }
+ 
+ static void readCheck(BinaryReader* reader, void* dest, size_t bytes) {
+-    if (reader->buffer != nullptr) {
++    if (readsFromBuffer(reader)) {
+         if (reader->bufferPos + bytes > reader->bufferSize) {
+             size_t absPos = reader->bufferBase + reader->bufferPos;
+             logError("BinaryReader: buffer read error at position 0x%zX (requested %zu bytes, buffer has %zu remaining)\n", absPos, bytes, reader->bufferSize - reader->bufferPos);
+@@ -108,11 +114,7 @@ void BinaryReader_readBytes(BinaryReader* reader, void* dest, size_t count) {
+ uint8_t* BinaryReader_readBytesAt(BinaryReader* reader, size_t offset, size_t count) {
+     uint8_t* buf = (uint8_t *)safeMalloc(count);
+ 
+-    if (reader->buffer != nullptr) {
+-        if (offset < reader->bufferBase || offset + count > reader->bufferBase + reader->bufferSize) {
+-            logError("BinaryReader: readBytesAt offset 0x%zX+%zu out of buffer range [0x%zX, 0x%zX)\n", offset, count, reader->bufferBase, reader->bufferBase + reader->bufferSize);
+-            abort();
+-        }
++    if (reader->buffer != nullptr && offset >= reader->bufferBase && offset + count <= reader->bufferBase + reader->bufferSize) {
+         size_t savedPos = reader->bufferPos;
+         memcpy(buf, reader->buffer + (offset - reader->bufferBase), count);
+         reader->bufferPos = savedPos;
+@@ -121,13 +123,16 @@ uint8_t* BinaryReader_readBytesAt(BinaryReader* reader, size_t offset, size_t co
+ 
+     long savedPos = ftell(reader->file);
+     fseek(reader->file, (long) offset, SEEK_SET);
+-    readCheck(reader, buf, count);
++    if (fread(buf, 1, count, reader->file) != count) {
++        logError("BinaryReader: readBytesAt offset 0x%zX+%zu out of bounds (file size 0x%zX)\n", offset, count, reader->fileSize);
++        abort();
++    }
+     fseek(reader->file, savedPos, SEEK_SET);
+     return buf;
+ }
+ 
+ void BinaryReader_skip(BinaryReader* reader, size_t bytes) {
+-    if (reader->buffer != nullptr) {
++    if (readsFromBuffer(reader)) {
+         reader->bufferPos += bytes;
+         return;
+     }
+@@ -136,12 +141,11 @@ void BinaryReader_skip(BinaryReader* reader, size_t bytes) {
+ 
+ void BinaryReader_seek(BinaryReader* reader, size_t position) {
+     if (reader->buffer != nullptr) {
+-        if (position < reader->bufferBase || position > reader->bufferBase + reader->bufferSize) {
+-            logError("BinaryReader: buffer seek to 0x%zX out of buffer range [0x%zX, 0x%zX]\n", position, reader->bufferBase, reader->bufferBase + reader->bufferSize);
+-            abort();
++        reader->outsideBuffer = position < reader->bufferBase || position > reader->bufferBase + reader->bufferSize;
++        if (!reader->outsideBuffer) {
++            reader->bufferPos = position - reader->bufferBase;
++            return;
+         }
+-        reader->bufferPos = position - reader->bufferBase;
+-        return;
+     }
+ 
+     if (position > reader->fileSize) {
+@@ -152,7 +156,7 @@ void BinaryReader_seek(BinaryReader* reader, size_t position) {
+ }
+ 
+ size_t BinaryReader_getPosition(BinaryReader* reader) {
+-    if (reader->buffer != nullptr) {
++    if (readsFromBuffer(reader)) {
+         return reader->bufferBase + reader->bufferPos;
+     }
+     return (size_t) ftell(reader->file);
+diff --git a/src/binary_reader.h b/src/binary_reader.h
+index b9ae09a..21cdb5a 100644
+--- a/src/binary_reader.h
++++ b/src/binary_reader.h
+@@ -17,6 +17,9 @@ typedef struct {
+     size_t bufferBase;
+     size_t bufferSize;
+     size_t bufferPos; // current read position relative to bufferBase
++    // True after seeking outside the buffer: reads come from the FILE* until a seek lands back inside the buffer.
++    // WinPack WADs (TranslaTale) point from one chunk into another, which breaks per-chunk loading otherwise.
++    bool outsideBuffer;
+ } BinaryReader;
+ 
+ BinaryReader BinaryReader_create(FILE* file, size_t fileSize);
+diff --git a/src/loop.c b/src/loop.c
+index 4798575..9d21639 100644
+--- a/src/loop.c
++++ b/src/loop.c
+@@ -52,11 +52,16 @@
+ #ifdef ENABLE_NOOP_RENDERER
+ #include "noop_renderer.h"
+ #endif
++#ifdef PLATFORM_PSP
++#include "gu_renderer.h"
++#endif
+ #include "overlay_file_system.h"
+ #if defined(USE_OPENAL)
+ #include "al_audio_system.h"
+ #elif defined(USE_MINIAUDIO)
+ #include "ma_audio_system.h"
++#elif defined(USE_PSP_AUDIO)
++#include "psp_audio_system.h"
+ #endif
+ #include "noop_audio_system.h"
+ #include "stb_ds.h"
+@@ -463,7 +468,7 @@ void saveInputRecording() {
+     }
+ }
+ 
+-#if !defined(_WIN32) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__wasi__)
++#if !defined(_WIN32) && !defined(PLATFORM_VITA) && !defined(__SWITCH__) && !defined(__wasi__) && !defined(PLATFORM_PSP)
+ #define USE_CRASH_SIGNAL_HANDLER
+ typedef struct { int key; struct sigaction value; } PreviousSignalActionEntry;
+ static PreviousSignalActionEntry* previousSignalActions = nullptr;
+@@ -903,6 +908,11 @@ int loop(CommandLineArgs args, const char *argv0) {
+             renderer = NoopRenderer_create();
+         }
+ #endif
++#ifdef PLATFORM_PSP
++        if (gfx == PSP_GU) {
++            renderer = GuRenderer_create(args.dataWinPath);
++        }
++#endif
+ #ifdef ENABLE_LEGACY_GL
+         if (gfx == LEGACY_GL) {
+             renderer = GLLegacyRenderer_create();
+@@ -968,6 +978,8 @@ int loop(CommandLineArgs args, const char *argv0) {
+             audioSystem = (AudioSystem*) AlAudioSystem_create();
+ #elif defined(USE_MINIAUDIO)
+             audioSystem = (AudioSystem*) MaAudioSystem_create(dataWin);
++#elif defined(USE_PSP_AUDIO)
++            audioSystem = (AudioSystem*) PspAudioSystem_create(args.dataWinPath);
+ #else
+             audioSystem = (AudioSystem*) NoopAudioSystem_create();
+ #endif
+diff --git a/src/platformdefs.h b/src/platformdefs.h
+index b81791c..fb7e117 100644
+--- a/src/platformdefs.h
++++ b/src/platformdefs.h
+@@ -42,7 +42,8 @@ enum GraphicsAPI {
+     SOFTWARE,
+     MODERN_GL,
+     LEGACY_GL,
+-    NOOP
++    NOOP,
++    PSP_GU
+ };
+ 
+ enum GlTextureFormat {
+diff --git a/src/psp/gu_renderer.c b/src/psp/gu_renderer.c
+new file mode 100644
+index 0000000..0949387
+--- /dev/null
++++ b/src/psp/gu_renderer.c
+@@ -0,0 +1,1725 @@
++#include "gu_renderer.h"
++
++#include <pspkernel.h>
++#include <pspgu.h>
++#include <pspdisplay.h>
++#include <malloc.h>
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "data_win.h"
++#include "log.h"
++#include "text_utils.h"
++#include "utils.h"
++#include "vm_builtins.h"
++#include "psp_power.h"
++
++// ===[ Constants ]===
++
++#define SCREEN_W 480
++#define SCREEN_H 272
++#define FRAME_BUFFER_WIDTH 512
++#define DISPLAY_LIST_BYTES (512 * 1024)
++#define UTPT_VERSION 2
++
++// VRAM que sobra despues de los dos framebuffers: se usa como cache de texturas. El GE lee las
++// texturas de ahi, asi que no compite con el heap del juego (que en la PSP-1000 esta lleno).
++#define VRAM_TOTAL_BYTES (2 * 1024 * 1024)
++#define VRAM_ARENA_OFFSET (2 * FRAME_BUFFER_WIDTH * SCREEN_H * 4)
++#define VRAM_ARENA_SIZE (VRAM_TOTAL_BYTES - VRAM_ARENA_OFFSET)
++#define VRAM_GPU_BASE 0x04000000u  // direccion que ve el GE
++#define VRAM_CPU_BASE 0x44000000u  // alias sin cache para escribir desde la CPU
++#define VRAM_NONE 0xFFFFFFFFu
++#define VRAM_MAX_BLOCKS 1024
++#define VRAM_BOUNCE_BYTES (64 * 1024) // las paginas mas grandes que esto van a RAM
++
++// GML primitive kinds (pr_*)
++#define PR_POINTLIST 1
++#define PR_LINELIST 2
++#define PR_LINESTRIP 3
++#define PR_TRIANGLELIST 4
++#define PR_TRIANGLESTRIP 5
++#define PR_TRIANGLEFAN 6
++#define MAX_PRIMITIVE_VERTICES 1024
++// Quads sharing texture and GPU state are sent to the GE in one draw call
++#define BATCH_VERTICES (6 * 512)
++
++// Speech bubbles: the battle runs at 640x480, so on the 480x272 screen bubble text is drawn at 57% and becomes
++// unreadable. Bubble sprites (spr_blcon*) and any text that starts inside one are enlarged together,
++// from the bubble's top-left corner, back to one texel per screen pixel (crisp, no filtering). The bubble may use
++// the black side margins of the screen but never moves left (that would put it under the monster); if it doesn't
++// fit, the zoom is reduced. Only views drawn below 1:1 get zoomed.
++#define MAX_BUBBLES 8
++
++// ===[ Types ]===
++
++// Through-mode vertex: texture coords in texels, positions in screen pixels
++typedef struct {
++    float u, v;
++    uint32_t color; // ABGR
++    float x, y, z;
++} GuVertex;
++
++#define GU_VERTEX_FORMAT (GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D)
++
++// One page of texturas.utpt
++typedef struct {
++    uint16_t width;      // buffer width in pixels
++    uint16_t height;     // stored rows
++    uint8_t bpp;         // 4 or 8
++    uint8_t texW, texH;  // power of two size passed to sceGuTexImage
++    uint32_t fileOffset; // palette, then the swizzled pixels (16-byte aligned, contiguous)
++    uint32_t dataOffset; // offset of the pixels from fileOffset
++    uint32_t size;       // palette + padding + pixels
++    uint8_t* memory;     // cache slot, nullptr if not loaded
++    uint32_t vramOffset; // offset dentro del arena de VRAM, o VRAM_NONE si esta en RAM
++    uint32_t lastUse;
++    uint32_t generation; // display list generation that last referenced it
++    uint32_t heat;       // frecuencia de uso con envejecimiento (desempata la expulsión)
++} GuPage;
++
++// A rectangle of an original data.win texture page, stored at (x, y) of a repacked page
++typedef struct {
++    uint16_t origPage, origX, origY, width, height, page, x, y;
++} GuRegion;
++
++typedef struct {
++    int32_t width, height;
++    bool exists;
++} GuSurface;
++
++// A speech bubble drawn this frame, in game coordinates, and the transform applied to it and to its text
++typedef struct {
++    float x0, y0, x1, y1;
++    float anchorX, anchorY;
++    float shiftY;
++    float zoom;
++} GuBubble;
++
++typedef struct {
++    Renderer base; // Must be first field for struct embedding
++
++    char* texturesPath;
++    SceUID texturesFile;
++    GuPage* pages;
++    uint32_t pageCount;
++    GuRegion* regions;
++    uint32_t regionCount;
++    // Regions of each TPAG item: tpagRefs[tpagFirst[i] .. tpagFirst[i] + tpagCount[i]) are indices into regions
++    uint32_t* tpagFirst;
++    uint16_t* tpagCount;
++    uint16_t* tpagRefs;
++    uint32_t tpagMapped;
++
++    uint32_t cacheBytes;
++    uint32_t vramBytes;  // paginas guardadas en VRAM
++    uint32_t cacheLimit; // bytes; crece mientras haya heap libre (ver gu_renderer.h)
++    uint32_t useCounter;
++    uint32_t generation;
++    uint32_t frames;
++    int32_t boundPage; // -1 = untextured, -2 = unknown
++    bool boundLinear;
++    bool listOpen;
++    uint32_t batchCount;
++
++    // Speech bubble zoom (see BUBBLE_ZOOM)
++    bool* tpagIsBubble;
++    GuBubble bubbles[2][MAX_BUBBLES]; // [0] = this frame, [1] = previous frame
++    uint32_t bubbleCount[2];
++    const GuBubble* zoom; // transform applied by toScreen while drawing a bubble or its text, nullptr if none
++    float viewW, viewH;
++    int scissorX, scissorY, scissorW, scissorH; // view clip rectangle
++
++    // View transform: screen = (game - view) * scale + offset
++    float viewX, viewY;
++    float scaleX, scaleY;
++    float offsetX, offsetY;
++
++    // Draws into user surfaces are skipped (no render-to-texture yet)
++    bool drawingEnabled;
++    GuSurface* surfaces;
++    uint32_t surfaceCount;
++
++    // GPU state shadows
++    bool blendEnable;
++    int32_t blendMode;
++    BlendFactors blendFactors;
++    bool alphaTestEnable;
++    uint8_t alphaTestRef;
++    bool colorWriteR, colorWriteG, colorWriteB, colorWriteA;
++    bool fogEnable;
++    uint32_t fogColor;
++
++    // draw_primitive_begin/end
++    int32_t primitiveKind;
++    GuVertex* primitiveVertices;
++    uint32_t primitiveCount;
++
++    uint32_t diskLoads;
++    uint32_t diskBytes;
++    uint32_t pageHits;
++    uint32_t pageMisses;
++    uint32_t pageBinds;
++    uint32_t forcedSyncs; // veces que hubo que terminar el display list a mitad de frame por falta de cache
++    uint32_t oomCount;
++    uint32_t resumeSeen; // pspResumeCount when texturesFile was opened
++
++    // Frame capture (debug aid, see captureFrameIfRequested)
++    bool drawBuffer; // false = drawing to the buffer at VRAM offset 0
++    uint32_t presentedFrames;
++    uint32_t* captureFrames;
++    uint32_t captureFrameCount;
++} GuRenderer;
++
++static unsigned int __attribute__((aligned(16))) displayList[DISPLAY_LIST_BYTES / 4];
++static GuVertex batchVertices[BATCH_VERTICES];
++static GuRenderer* activeRenderer = nullptr;
++
++// ===[ Arena de VRAM (primer ajuste con fusion) ]===
++
++typedef struct {
++    uint32_t offset;
++    uint32_t size;
++    bool used;
++} VramBlock;
++
++static VramBlock vramBlocks[VRAM_MAX_BLOCKS];
++static uint32_t vramBlockCount;
++static uint32_t vramUsedBytes;
++static uint8_t __attribute__((aligned(16))) vramBounce[VRAM_BOUNCE_BYTES];
++
++static void vramInit(void) {
++    // Los offsets son absolutos dentro de VRAM: el arena empieza despues de los framebuffers
++    vramBlocks[0].offset = VRAM_ARENA_OFFSET;
++    vramBlocks[0].size = VRAM_ARENA_SIZE;
++    vramBlocks[0].used = false;
++    vramBlockCount = 1;
++    vramUsedBytes = 0;
++}
++
++static uint32_t vramAlloc(uint32_t size) {
++    size = (size + 15) & ~15u;
++    repeat(vramBlockCount, i) {
++        VramBlock* block = &vramBlocks[i];
++        if (block->used || block->size < size) continue;
++        if (block->size - size >= 32) {
++            if (vramBlockCount >= VRAM_MAX_BLOCKS) break;
++            memmove(&vramBlocks[i + 2], &vramBlocks[i + 1], (vramBlockCount - i - 1) * sizeof(VramBlock));
++            vramBlockCount++;
++            vramBlocks[i + 1].offset = block->offset + size;
++            vramBlocks[i + 1].size = block->size - size;
++            vramBlocks[i + 1].used = false;
++            block = &vramBlocks[i];
++            block->size = size;
++        }
++        block->used = true;
++        vramUsedBytes += block->size;
++        return block->offset;
++    }
++    return VRAM_NONE;
++}
++
++static void vramFree(uint32_t offset) {
++    repeat(vramBlockCount, i) {
++        VramBlock* block = &vramBlocks[i];
++        if (block->offset != offset || !block->used) continue;
++        block->used = false;
++        vramUsedBytes -= block->size;
++        if (i + 1 < vramBlockCount && !vramBlocks[i + 1].used) {
++            block->size += vramBlocks[i + 1].size;
++            memmove(&vramBlocks[i + 1], &vramBlocks[i + 2], (vramBlockCount - i - 2) * sizeof(VramBlock));
++            vramBlockCount--;
++        }
++        if (i > 0 && !vramBlocks[i - 1].used) {
++            vramBlocks[i - 1].size += block->size;
++            memmove(&vramBlocks[i], &vramBlocks[i + 1], (vramBlockCount - i - 1) * sizeof(VramBlock));
++            vramBlockCount--;
++        }
++        return;
++    }
++}
++
++static void loadCaptureList(GuRenderer* gu);
++
++// ===[ Helpers ]===
++
++static inline uint32_t toGuColor(uint32_t bgr, float alpha) {
++    int32_t a = (int32_t) (alpha * 255.0f + 0.5f);
++    if (a < 0) a = 0;
++    if (a > 255) a = 255;
++    return ((uint32_t) a << 24) | (bgr & 0xFFFFFF);
++}
++
++static inline uint8_t log2Ceil(uint32_t v) {
++    uint8_t l = 0;
++    while ((1u << l) < v) l++;
++    return l;
++}
++
++static inline void toScreen(GuRenderer* gu, float gx, float gy, float* sx, float* sy) {
++    if (gu->zoom != nullptr) {
++        gx = gu->zoom->anchorX + (gx - gu->zoom->anchorX) * gu->zoom->zoom;
++        gy = gu->zoom->anchorY + (gy - gu->zoom->anchorY) * gu->zoom->zoom + gu->zoom->shiftY;
++    }
++    *sx = (gx - gu->viewX) * gu->scaleX + gu->offsetX;
++    *sy = (gy - gu->viewY) * gu->scaleY + gu->offsetY;
++}
++
++// Sends the pending quads to the GE. Must run before any GPU state change.
++static void flushBatch(GuRenderer* gu) {
++    if (gu->batchCount == 0) return;
++    GuVertex* v = (GuVertex*) sceGuGetMemory(gu->batchCount * sizeof(GuVertex));
++    memcpy(v, batchVertices, gu->batchCount * sizeof(GuVertex));
++    sceGuDrawArray(GU_TRIANGLES, GU_VERTEX_FORMAT, (int) gu->batchCount, nullptr, v);
++    gu->batchCount = 0;
++}
++
++static void startList(GuRenderer* gu) {
++    sceGuStart(GU_DIRECT, displayList);
++    gu->listOpen = true;
++    gu->boundPage = -2;
++}
++
++// Waits for the GE to finish everything queued so far. Pages referenced before this point can be evicted afterwards.
++static void flushList(GuRenderer* gu) {
++    if (!gu->listOpen) return;
++    flushBatch(gu);
++    sceKernelDcacheWritebackAll();
++    sceGuFinish();
++    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
++    gu->listOpen = false;
++    gu->generation++;
++}
++
++// ===[ Texture file and cache ]===
++
++static bool loadTextureFile(GuRenderer* gu) {
++    gu->resumeSeen = pspResumeCount;
++    gu->texturesFile = sceIoOpen(gu->texturesPath, PSP_O_RDONLY, 0);
++    if (gu->texturesFile < 0) {
++        logError("GuRenderer: Failed to open %s\n", gu->texturesPath);
++        return false;
++    }
++
++    uint32_t header[8];
++    if (sceIoRead(gu->texturesFile, header, sizeof(header)) != (int) sizeof(header) || memcmp(header, "UTPT", 4) != 0 || header[1] != UTPT_VERSION) {
++        logError("GuRenderer: %s is not a version %d texture file\n", gu->texturesPath, UTPT_VERSION);
++        return false;
++    }
++    gu->pageCount = header[2];
++    gu->regionCount = header[3];
++    uint32_t offPages = header[4];
++    uint32_t offRegions = header[5];
++
++    uint8_t* pageTable = (uint8_t*) safeMalloc(24 * gu->pageCount);
++    sceIoLseek32(gu->texturesFile, (int) offPages, PSP_SEEK_SET);
++    sceIoRead(gu->texturesFile, pageTable, 24 * gu->pageCount);
++    gu->pages = (GuPage*) safeCalloc(gu->pageCount, sizeof(GuPage));
++    repeat(gu->pageCount, i) {
++        const uint8_t* e = pageTable + 24 * i;
++        GuPage* page = &gu->pages[i];
++        uint32_t offPal, offData, dataSize;
++        memcpy(&page->width, e, 2);
++        memcpy(&page->height, e + 2, 2);
++        page->bpp = e[4];
++        memcpy(&offPal, e + 8, 4);
++        memcpy(&offData, e + 12, 4);
++        memcpy(&dataSize, e + 16, 4);
++        page->texW = log2Ceil(page->width);
++        page->texH = log2Ceil(page->height);
++        page->fileOffset = offPal;
++        page->dataOffset = offData - offPal;
++        page->size = offData + dataSize - offPal;
++        page->vramOffset = VRAM_NONE;
++    }
++    free(pageTable);
++
++    gu->regions = (GuRegion*) safeMalloc(sizeof(GuRegion) * gu->regionCount);
++    sceIoLseek32(gu->texturesFile, (int) offRegions, PSP_SEEK_SET);
++    sceIoRead(gu->texturesFile, gu->regions, sizeof(GuRegion) * gu->regionCount);
++
++    logInfo("GuRenderer: %s - %u pages, %u regions\n", gu->texturesPath, gu->pageCount, gu->regionCount);
++    return true;
++}
++
++// Finds the regions covering each TPAG item's source rectangle. Regions are sorted by original page.
++static void mapTpagItems(GuRenderer* gu, DataWin* dw) {
++    uint32_t count = dw->tpag.count;
++    gu->tpagFirst = (uint32_t*) safeCalloc(count, sizeof(uint32_t));
++    gu->tpagCount = (uint16_t*) safeCalloc(count, sizeof(uint16_t));
++    gu->tpagMapped = count;
++
++    int32_t maxPage = -1;
++    repeat(gu->regionCount, i) {
++        if ((int32_t) gu->regions[i].origPage > maxPage) maxPage = gu->regions[i].origPage;
++    }
++    uint32_t* pageStart = (uint32_t*) safeCalloc((size_t) (maxPage + 2), sizeof(uint32_t));
++    repeat(gu->regionCount, i) pageStart[gu->regions[i].origPage + 1]++;
++    for (int32_t p = 0; p <= maxPage; p++) pageStart[p + 1] += pageStart[p];
++
++    // Two passes: count, then fill
++    uint32_t total = 0;
++    for (int pass = 0; pass < 2; pass++) {
++        total = 0;
++        repeat(count, t) {
++            TexturePageItem* item = &dw->tpag.items[t];
++            uint16_t n = 0;
++            if (item->present && item->texturePageId >= 0 && item->texturePageId <= maxPage) {
++                int32_t x0 = item->sourceX, y0 = item->sourceY;
++                int32_t x1 = x0 + item->sourceWidth, y1 = y0 + item->sourceHeight;
++                for (uint32_t r = pageStart[item->texturePageId]; pageStart[item->texturePageId + 1] > r; r++) {
++                    GuRegion* reg = &gu->regions[r];
++                    if (reg->origX >= x1 || reg->origY >= y1 || x0 >= reg->origX + reg->width || y0 >= reg->origY + reg->height) continue;
++                    if (pass == 1) gu->tpagRefs[total + n] = (uint16_t) r;
++                    n++;
++                }
++            }
++            if (pass == 1) {
++                gu->tpagFirst[t] = total;
++                gu->tpagCount[t] = n;
++            }
++            total += n;
++        }
++        if (pass == 0) gu->tpagRefs = (uint16_t*) safeMalloc(sizeof(uint16_t) * (total > 0 ? total : 1));
++    }
++    free(pageStart);
++    logInfo("GuRenderer: mapped %u TPAG items to %u region references\n", count, total);
++}
++
++static uint32_t heapFreeBytes(void) {
++    struct mallinfo mi = mallinfo();
++    return (uint32_t) mi.fordblks;
++}
++
++// Deja libre al menos GU_CACHE_HEAP_RESERVE_BYTES antes de dejar crecer la cache. Asi la cache usa el
++// heap que la VM no necesita, pero no se lo quita cuando hace falta.
++static bool tryGrowCache(GuRenderer* gu, uint32_t needed) {
++    if (gu->cacheLimit >= GU_TEXTURE_CACHE_MAX_BYTES) return false;
++    uint32_t freeBytes = heapFreeBytes();
++    if (freeBytes <= GU_CACHE_HEAP_RESERVE_BYTES) return false;
++    uint32_t maxGrowth = freeBytes - GU_CACHE_HEAP_RESERVE_BYTES;
++    uint32_t wanted = GU_CACHE_GROW_STEP_BYTES;
++    if (wanted < needed) wanted = needed;
++    if (wanted > maxGrowth) wanted = maxGrowth;
++    uint32_t limit = gu->cacheLimit + wanted;
++    if (limit > GU_TEXTURE_CACHE_MAX_BYTES) limit = GU_TEXTURE_CACHE_MAX_BYTES;
++    if (limit < gu->cacheBytes + needed) return false;
++    gu->cacheLimit = limit;
++    return true;
++}
++
++// Elige la victima por frecuencia (con envejecimiento) y, a igualdad, por antiguedad. Nunca toca la
++// pagina que la GPU esta usando en este momento. wantVram: 1 = solo VRAM, 0 = solo RAM, -1 = cualquiera.
++static bool evictOne(GuRenderer* gu, bool allowCurrentGeneration, int wantVram) {
++    int32_t victim = -1;
++    repeat(gu->pageCount, i) {
++        GuPage* page = &gu->pages[i];
++        if (page->memory == nullptr) continue;
++        if ((int32_t) i == gu->boundPage) continue;
++        if (wantVram == 1 && page->vramOffset == VRAM_NONE) continue;
++        if (wantVram == 0 && page->vramOffset != VRAM_NONE) continue;
++        if (!allowCurrentGeneration && page->generation == gu->generation) continue;
++        if (victim < 0 || gu->pages[victim].heat > page->heat ||
++            (gu->pages[victim].heat == page->heat && gu->pages[victim].lastUse > page->lastUse)) victim = (int32_t) i;
++    }
++    if (victim < 0) return false;
++    GuPage* page = &gu->pages[victim];
++    if (page->vramOffset != VRAM_NONE) {
++        vramFree(page->vramOffset);
++        page->vramOffset = VRAM_NONE;
++        gu->vramBytes -= page->size;
++    } else {
++        free(page->memory);
++        gu->cacheBytes -= page->size;
++    }
++    page->memory = nullptr;
++    page->heat >>= 1; // que la frecuencia vieja no quede pegada para siempre
++    return true;
++}
++
++// Lee la pagina del UTPT en dest, reintentando una vez si la lectura vuelve corta.
++static bool readPageBytes(GuRenderer* gu, GuPage* page, uint32_t pageIndex, uint8_t* dest) {
++    // Handles opened before the console slept are no longer valid
++    if (gu->resumeSeen != pspResumeCount) {
++        gu->resumeSeen = pspResumeCount;
++        sceIoClose(gu->texturesFile);
++        gu->texturesFile = sceIoOpen(gu->texturesPath, PSP_O_RDONLY, 0);
++        logInfo("GuRenderer: Reopened %s after resume\n", gu->texturesPath);
++    }
++    sceIoLseek32(gu->texturesFile, (int) page->fileOffset, PSP_SEEK_SET);
++    int read = sceIoRead(gu->texturesFile, dest, page->size);
++    if (read != (int) page->size) {
++        // Bajo carga el Memory Stick puede devolver menos de lo pedido: reintentar una vez
++        sceIoLseek32(gu->texturesFile, (int) page->fileOffset, PSP_SEEK_SET);
++        read = sceIoRead(gu->texturesFile, dest, page->size);
++    }
++    if (read != (int) page->size) {
++        logError("GuRenderer: Short read for texture page %u (%d of %u)\n", pageIndex, read, page->size);
++        return false;
++    }
++    return true;
++}
++
++static bool ensurePageLoaded(GuRenderer* gu, uint32_t pageIndex) {
++    GuPage* page = &gu->pages[pageIndex];
++    page->lastUse = ++gu->useCounter;
++    if (page->heat < 0xFFFF) page->heat++;
++    if (page->memory != nullptr) {
++        gu->pageHits++;
++        return true;
++    }
++
++    uint8_t* memory = nullptr;
++    uint32_t vramOffset = VRAM_NONE;
++    while (true) {
++        // Primero VRAM: es memoria que el juego no puede usar y el GE la lee mas rapido
++        if (page->size <= VRAM_BOUNCE_BYTES) {
++            vramOffset = vramAlloc(page->size);
++            if (vramOffset != VRAM_NONE) break;
++        }
++        if (gu->cacheLimit >= gu->cacheBytes + page->size) {
++            memory = (uint8_t*) memalign(16, page->size);
++            if (memory != nullptr) break;
++        }
++        if (tryGrowCache(gu, page->size)) continue;
++        if (evictOne(gu, false, 1)) continue;
++        if (evictOne(gu, false, 0)) continue;
++        // Everything left is used by the frame being built: let the GE finish it, then those pages are free to go
++        bool wasOpen = gu->listOpen;
++        if (wasOpen) {
++            flushList(gu);
++            startList(gu);
++            gu->forcedSyncs++;
++        }
++        if (evictOne(gu, true, 1)) continue;
++        if (evictOne(gu, true, 0)) continue;
++        logError("GuRenderer: Out of memory loading texture page %u (%u bytes)\n", pageIndex, page->size);
++        gu->oomCount++;
++        return false;
++    }
++
++    if (vramOffset != VRAM_NONE) {
++        // Se lee a RAM y se copia a VRAM por el alias SIN cache: el GE ve los datos sin writeback
++        if (!readPageBytes(gu, page, pageIndex, vramBounce)) {
++            vramFree(vramOffset);
++            return false;
++        }
++        memcpy((uint8_t*) (VRAM_CPU_BASE + vramOffset), vramBounce, page->size);
++        page->memory = (uint8_t*) (VRAM_GPU_BASE + vramOffset);
++        page->vramOffset = vramOffset;
++        gu->vramBytes += page->size;
++    } else {
++        if (!readPageBytes(gu, page, pageIndex, memory)) {
++            free(memory);
++            return false;
++        }
++        sceKernelDcacheWritebackRange(memory, page->size);
++        page->memory = memory;
++        page->vramOffset = VRAM_NONE;
++        gu->cacheBytes += page->size;
++    }
++    gu->diskLoads++;
++    gu->diskBytes += page->size;
++    gu->pageMisses++;
++    return true;
++}
++
++static void bindPage(GuRenderer* gu, int32_t pageIndex, bool linear) {
++    if (gu->boundPage == pageIndex && (0 > pageIndex || gu->boundLinear == linear)) return;
++    flushBatch(gu);
++    gu->boundPage = pageIndex;
++    gu->boundLinear = linear;
++    if (0 > pageIndex) {
++        sceGuDisable(GU_TEXTURE_2D);
++        return;
++    }
++    gu->pageBinds++;
++    GuPage* page = &gu->pages[pageIndex];
++    sceGuEnable(GU_TEXTURE_2D);
++    sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
++    sceGuClutLoad(page->bpp == 4 ? 2 : 32, page->memory);
++    sceGuTexMode(page->bpp == 4 ? GU_PSM_T4 : GU_PSM_T8, 0, 0, GU_TRUE);
++    sceGuTexImage(0, 1 << page->texW, 1 << page->texH, page->width, page->memory + page->dataOffset);
++    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
++    int filter = linear ? GU_LINEAR : GU_NEAREST;
++    sceGuTexFilter(filter, filter);
++    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
++}
++
++// ===[ Drawing core ]===
++
++static inline bool quadOffscreen(const float p[4][2]) {
++    float minX = fminf(fminf(p[0][0], p[1][0]), fminf(p[2][0], p[3][0]));
++    float maxX = fmaxf(fmaxf(p[0][0], p[1][0]), fmaxf(p[2][0], p[3][0]));
++    float minY = fminf(fminf(p[0][1], p[1][1]), fminf(p[2][1], p[3][1]));
++    float maxY = fmaxf(fmaxf(p[0][1], p[1][1]), fmaxf(p[2][1], p[3][1]));
++    return 0.0f > maxX || minX > SCREEN_W || 0.0f > maxY || minY > SCREEN_H;
++}
++
++static inline uint32_t lerpColor(uint32_t a, uint32_t b, float t) {
++    uint32_t out = 0;
++    for (int shift = 0; 32 > shift; shift += 8) {
++        float ca = (float) ((a >> shift) & 0xFF);
++        float cb = (float) ((b >> shift) & 0xFF);
++        out |= ((uint32_t) (ca + (cb - ca) * t + 0.5f) & 0xFF) << shift;
++    }
++    return out;
++}
++
++// Bilinear interpolation over a quad given as TL, TR, BL, BR
++static inline void quadPoint(const float p[4][2], float u, float v, float* x, float* y) {
++    float topX = p[0][0] + (p[1][0] - p[0][0]) * u, topY = p[0][1] + (p[1][1] - p[0][1]) * u;
++    float botX = p[2][0] + (p[3][0] - p[2][0]) * u, botY = p[2][1] + (p[3][1] - p[2][1]) * u;
++    *x = topX + (botX - topX) * v;
++    *y = topY + (botY - topY) * v;
++}
++
++static inline uint32_t quadColor(const uint32_t c[4], float u, float v) {
++    if (c[0] == c[1] && c[0] == c[2] && c[0] == c[3]) return c[0];
++    return lerpColor(lerpColor(c[0], c[1], u), lerpColor(c[2], c[3], u), v);
++}
++
++static void emitQuad(GuRenderer* gu, const GuVertex q[4]) {
++    if (gu->batchCount + 6 > BATCH_VERTICES) flushBatch(gu);
++    GuVertex* v = &batchVertices[gu->batchCount];
++    v[0] = q[0]; v[1] = q[1]; v[2] = q[2];
++    v[3] = q[1]; v[4] = q[3]; v[5] = q[2];
++    gu->batchCount += 6;
++}
++
++// Draws the part [rx0, rx1] x [ry0, ry1] of a TPAG item's source rectangle (source-local coordinates) onto the screen quad
++// p (TL, TR, BL, BR), with per-corner colours c (ABGR, same order). Each stored region inside the rectangle becomes one quad.
++static void drawTpagRegion(GuRenderer* gu, int32_t tpagIndex, float rx0, float ry0, float rx1, float ry1, const float p[4][2], const uint32_t c[4]) {
++    if (!gu->drawingEnabled) return;
++    if (0 > tpagIndex || (uint32_t) tpagIndex >= gu->tpagMapped) return;
++    if (rx1 <= rx0 || ry1 <= ry0) return;
++    if (quadOffscreen(p)) return;
++
++    TexturePageItem* item = &gu->base.dataWin->tpag.items[tpagIndex];
++    float invW = 1.0f / (rx1 - rx0);
++    float invH = 1.0f / (ry1 - ry0);
++    // Nearest sampling drops whole rows and columns when shrinking (the battle screen is drawn at 57%), so use
++    // linear filtering whenever a texel ends up smaller than a screen pixel
++    float pixelsPerTexelX = hypotf(p[1][0] - p[0][0], p[1][1] - p[0][1]) * invW;
++    float pixelsPerTexelY = hypotf(p[2][0] - p[0][0], p[2][1] - p[0][1]) * invH;
++    bool linear = gu->base.texFilter || 0.99f > pixelsPerTexelX || 0.99f > pixelsPerTexelY;
++    uint32_t first = gu->tpagFirst[tpagIndex];
++    repeat(gu->tpagCount[tpagIndex], k) {
++        GuRegion* reg = &gu->regions[gu->tpagRefs[first + k]];
++        // Region in the item's source-local coordinates
++        float qx0 = (float) reg->origX - (float) item->sourceX;
++        float qy0 = (float) reg->origY - (float) item->sourceY;
++        float ix0 = fmaxf(rx0, qx0), iy0 = fmaxf(ry0, qy0);
++        float ix1 = fminf(rx1, qx0 + (float) reg->width), iy1 = fminf(ry1, qy0 + (float) reg->height);
++        if (ix0 >= ix1 || iy0 >= iy1) continue;
++
++        if (!ensurePageLoaded(gu, reg->page)) continue;
++        gu->pages[reg->page].generation = gu->generation;
++        bindPage(gu, reg->page, linear);
++
++        float u0 = (ix0 - rx0) * invW, u1 = (ix1 - rx0) * invW;
++        float v0 = (iy0 - ry0) * invH, v1 = (iy1 - ry0) * invH;
++        float tu0 = (float) reg->x + (ix0 - qx0), tu1 = (float) reg->x + (ix1 - qx0);
++        float tv0 = (float) reg->y + (iy0 - qy0), tv1 = (float) reg->y + (iy1 - qy0);
++
++        GuVertex q[4];
++        const float us[4] = { u0, u1, u0, u1 };
++        const float vs[4] = { v0, v0, v1, v1 };
++        const float tus[4] = { tu0, tu1, tu0, tu1 };
++        const float tvs[4] = { tv0, tv0, tv1, tv1 };
++        repeat(4, j) {
++            quadPoint(p, us[j], vs[j], &q[j].x, &q[j].y);
++            q[j].z = 0.0f;
++            q[j].u = tus[j];
++            q[j].v = tvs[j];
++            q[j].color = quadColor(c, us[j], vs[j]);
++        }
++        emitQuad(gu, q);
++    }
++}
++
++static void drawUntexturedQuad(GuRenderer* gu, const float p[4][2], const uint32_t c[4]) {
++    if (!gu->drawingEnabled || quadOffscreen(p)) return;
++    bindPage(gu, -1, false);
++    GuVertex q[4];
++    repeat(4, j) {
++        q[j].x = p[j][0];
++        q[j].y = p[j][1];
++        q[j].z = 0.0f;
++        q[j].u = q[j].v = 0.0f;
++        q[j].color = c[j];
++    }
++    emitQuad(gu, q);
++}
++
++// Game-space quad (TL, TR, BL, BR) to screen
++static void quadToScreen(GuRenderer* gu, const float g[4][2], float s[4][2]) {
++    repeat(4, j) toScreen(gu, g[j][0], g[j][1], &s[j][0], &s[j][1]);
++}
++
++// Builds the game-space quad for a local rectangle transformed by scale, then rotation around (px, py), then translation
++static void transformedQuad(float lx0, float ly0, float lx1, float ly1, float x, float y, float xscale, float yscale, float angleDeg, float g[4][2]) {
++    const float lxs[4] = { lx0, lx1, lx0, lx1 };
++    const float lys[4] = { ly0, ly0, ly1, ly1 };
++    float rad = angleDeg * ((float) M_PI / 180.0f);
++    float cs = cosf(rad), sn = sinf(rad);
++    repeat(4, j) {
++        float X = lxs[j] * xscale, Y = lys[j] * yscale;
++        // GameMaker angles are counter-clockwise with Y pointing down
++        g[j][0] = x + cs * X + sn * Y;
++        g[j][1] = y - sn * X + cs * Y;
++    }
++}
++
++// ===[ Vtable: lifecycle ]===
++
++static void guInit(Renderer* renderer, DataWin* dataWin) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    vramInit();
++    renderer->dataWin = dataWin;
++    renderer->drawColor = 0xFFFFFF;
++    renderer->drawAlpha = 1.0f;
++    renderer->drawFont = -1;
++    renderer->drawHalign = 0;
++    renderer->drawValign = 0;
++    renderer->circlePrecision = 24;
++    Matrix4f_identity(&renderer->gmlMatrices[MATRIX_WORLD]);
++
++    if (loadTextureFile(gu)) {
++        mapTpagItems(gu, dataWin);
++    } else {
++        gu->tpagMapped = 0;
++    }
++    loadCaptureList(gu);
++
++    // Speech bubble sprites (see the comment on MAX_BUBBLES)
++    gu->tpagIsBubble = (bool*) safeCalloc(dataWin->tpag.count > 0 ? dataWin->tpag.count : 1, sizeof(bool));
++    repeat(dataWin->sprt.count, i) {
++        Sprite* sprite = &dataWin->sprt.sprites[i];
++        if (!sprite->present || sprite->name == nullptr || strncmp(sprite->name, "spr_blcon", 9) != 0) continue;
++        repeat(sprite->textureCount, j) {
++            int32_t t = sprite->tpagIndices[j];
++            if (t >= 0 && (uint32_t) t < dataWin->tpag.count) gu->tpagIsBubble[t] = true;
++        }
++    }
++
++    gu->cacheLimit = GU_TEXTURE_CACHE_MIN_BYTES;
++    sceGuInit();
++    startList(gu);
++    sceGuDrawBuffer(GU_PSM_8888, (void*) 0, FRAME_BUFFER_WIDTH);
++    sceGuDispBuffer(SCREEN_W, SCREEN_H, (void*) (FRAME_BUFFER_WIDTH * SCREEN_H * 4), FRAME_BUFFER_WIDTH);
++    sceGuOffset(2048 - (SCREEN_W / 2), 2048 - (SCREEN_H / 2));
++    sceGuViewport(2048, 2048, SCREEN_W, SCREEN_H);
++    sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
++    sceGuEnable(GU_SCISSOR_TEST);
++    sceGuDisable(GU_DEPTH_TEST);
++    sceGuDisable(GU_CULL_FACE);
++    sceGuShadeModel(GU_SMOOTH);
++    sceGuEnable(GU_BLEND);
++    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
++    sceGuDisable(GU_ALPHA_TEST);
++    sceGuClearColor(0xFF000000);
++    sceGuClear(GU_COLOR_BUFFER_BIT);
++    flushList(gu);
++    sceDisplayWaitVblankStart();
++    sceGuDisplay(GU_TRUE);
++
++    logInfo("GuRenderer: Initialized (texture cache %u-%u KB RAM + %u KB VRAM)\n",
++            GU_TEXTURE_CACHE_MIN_BYTES / 1024, GU_TEXTURE_CACHE_MAX_BYTES / 1024, VRAM_ARENA_SIZE / 1024);
++}
++
++static void guDestroy(Renderer* renderer) {
++    VMBuiltins_resetD3D(renderer);
++    GuRenderer* gu = (GuRenderer*) renderer;
++    flushList(gu);
++    sceGuTerm();
++    if (gu->texturesFile >= 0) sceIoClose(gu->texturesFile);
++    repeat(gu->pageCount, i) {
++        if (gu->pages[i].memory == nullptr) continue;
++        if (gu->pages[i].vramOffset != VRAM_NONE) vramFree(gu->pages[i].vramOffset);
++        else free(gu->pages[i].memory);
++    }
++    free(gu->pages);
++    free(gu->regions);
++    free(gu->tpagFirst);
++    free(gu->tpagCount);
++    free(gu->tpagRefs);
++    free(gu->surfaces);
++    free(gu->primitiveVertices);
++    free(gu->texturesPath);
++    free(gu->captureFrames);
++    free(gu->tpagIsBubble);
++    if (activeRenderer == gu) activeRenderer = nullptr;
++    free(gu);
++}
++
++static void guBeginFrame(Renderer* renderer, MAYBE_UNUSED int32_t gameW, MAYBE_UNUSED int32_t gameH, MAYBE_UNUSED int32_t windowW, MAYBE_UNUSED int32_t windowH) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    // A frame that was built but never presented (room change) is simply dropped
++    flushList(gu);
++    // Envejecer la frecuencia de uso para que lo que fue caliente hace rato no quede pegado
++    if (++gu->frames % 60 == 0) repeat(gu->pageCount, i) gu->pages[i].heat >>= 1;
++    startList(gu);
++    gu->drawingEnabled = true;
++    memcpy(gu->bubbles[1], gu->bubbles[0], sizeof(gu->bubbles[0]));
++    gu->bubbleCount[1] = gu->bubbleCount[0];
++    gu->bubbleCount[0] = 0;
++    gu->zoom = nullptr;
++    sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
++    sceGuClearColor(0xFF000000);
++    sceGuClear(GU_COLOR_BUFFER_BIT);
++}
++
++static void guEndFrameInit(MAYBE_UNUSED Renderer* renderer) {}
++static void guEndFrameEnd(MAYBE_UNUSED Renderer* renderer) {}
++
++// Debug aid: if capturas.txt (one frame number per line) exists next to data.win, those frames are saved as
++// captura_<frame>.bmp in the same folder
++static void captureFrameIfRequested(GuRenderer* gu) {
++    if (gu->captureFrames == nullptr) return;
++    uint32_t frame = gu->presentedFrames;
++    bool wanted = false;
++    repeat(gu->captureFrameCount, i) wanted |= gu->captureFrames[i] == frame;
++    if (!wanted) return;
++
++    const uint32_t* vram = (const uint32_t*) (0x44000000 + (gu->drawBuffer ? FRAME_BUFFER_WIDTH * SCREEN_H * 4 : 0));
++    uint32_t rowBytes = SCREEN_W * 3;
++    uint32_t imageBytes = rowBytes * SCREEN_H;
++    uint8_t header[54] = { 'B', 'M' };
++    uint32_t fileSize = 54 + imageBytes, dataOffset = 54, infoSize = 40, width = SCREEN_W, height = SCREEN_H;
++    uint16_t planes = 1, bits = 24;
++    memcpy(header + 2, &fileSize, 4);
++    memcpy(header + 10, &dataOffset, 4);
++    memcpy(header + 14, &infoSize, 4);
++    memcpy(header + 18, &width, 4);
++    memcpy(header + 22, &height, 4);
++    memcpy(header + 26, &planes, 2);
++    memcpy(header + 28, &bits, 2);
++    memcpy(header + 34, &imageBytes, 4);
++
++    uint8_t* row = (uint8_t*) safeMalloc(rowBytes);
++    size_t dirLen = strlen(gu->texturesPath) - strlen("texturas.utpt");
++    char path[256];
++    snprintf(path, sizeof(path), "%.*scaptura_%lu.bmp", (int) dirLen, gu->texturesPath, (unsigned long) frame);
++    SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
++    if (fd >= 0) {
++        sceIoWrite(fd, header, sizeof(header));
++        for (int32_t y = SCREEN_H - 1; y >= 0; y--) {
++            repeat(SCREEN_W, x) {
++                uint32_t px = vram[y * FRAME_BUFFER_WIDTH + x]; // ABGR
++                row[x * 3 + 0] = (uint8_t) (px >> 16);
++                row[x * 3 + 1] = (uint8_t) (px >> 8);
++                row[x * 3 + 2] = (uint8_t) px;
++            }
++            sceIoWrite(fd, row, rowBytes);
++        }
++        sceIoClose(fd);
++        logInfo("GuRenderer: Saved %s\n", path);
++    }
++    free(row);
++}
++
++static void loadCaptureList(GuRenderer* gu) {
++    size_t dirLen = strlen(gu->texturesPath) - strlen("texturas.utpt");
++    char path[256];
++    snprintf(path, sizeof(path), "%.*scapturas.txt", (int) dirLen, gu->texturesPath);
++    SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
++    if (fd < 0) return;
++    char text[512];
++    int n = sceIoRead(fd, text, sizeof(text) - 1);
++    sceIoClose(fd);
++    if (n <= 0) return;
++    text[n] = '\0';
++    char* p = text;
++    while (*p != '\0') {
++        char* end;
++        unsigned long frame = strtoul(p, &end, 10);
++        if (end == p) {
++            p++;
++            continue;
++        }
++        gu->captureFrames = (uint32_t*) safeRealloc(gu->captureFrames, (gu->captureFrameCount + 1) * sizeof(uint32_t));
++        gu->captureFrames[gu->captureFrameCount++] = (uint32_t) frame;
++        p = end;
++    }
++    logInfo("GuRenderer: %u frames to capture from %s\n", gu->captureFrameCount, path);
++}
++
++void GuRenderer_present(void) {
++    GuRenderer* gu = activeRenderer;
++    if (gu == nullptr || !gu->listOpen) return;
++    flushList(gu);
++    captureFrameIfRequested(gu);
++    sceGuSwapBuffers();
++    gu->drawBuffer = !gu->drawBuffer;
++    gu->presentedFrames++;
++}
++
++// Fits a w x h game area into the 480x272 screen, keeping the aspect ratio, and clips drawing to it
++static void fitToScreen(GuRenderer* gu, int32_t w, int32_t h) {
++    if (0 >= w || 0 >= h) {
++        w = SCREEN_W;
++        h = SCREEN_H;
++    }
++    float s = fminf((float) SCREEN_W / (float) w, (float) SCREEN_H / (float) h);
++    gu->scaleX = gu->scaleY = s;
++    gu->offsetX = ((float) SCREEN_W - (float) w * s) * 0.5f;
++    gu->offsetY = ((float) SCREEN_H - (float) h * s) * 0.5f;
++    gu->viewW = (float) w;
++    gu->viewH = (float) h;
++    gu->scissorX = (int) (gu->offsetX + 0.5f);
++    gu->scissorY = (int) (gu->offsetY + 0.5f);
++    gu->scissorW = (int) ((float) w * s + 0.5f);
++    gu->scissorH = (int) ((float) h * s + 0.5f);
++    if (gu->listOpen) {
++        flushBatch(gu);
++        sceGuScissor(gu->scissorX, gu->scissorY, gu->scissorW, gu->scissorH);
++    }
++}
++
++// Speech bubbles may spill into the black margins: lift the view clip while drawing one, then restore it
++static void setFullScreenClip(GuRenderer* gu, bool full) {
++    if (!gu->listOpen) return;
++    flushBatch(gu);
++    if (full) sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
++    else sceGuScissor(gu->scissorX, gu->scissorY, gu->scissorW, gu->scissorH);
++}
++
++static void guBeginView(Renderer* renderer, int32_t viewX, int32_t viewY, int32_t viewW, int32_t viewH, MAYBE_UNUSED int32_t portX, MAYBE_UNUSED int32_t portY, MAYBE_UNUSED int32_t portW, MAYBE_UNUSED int32_t portH, MAYBE_UNUSED float viewAngle) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->viewX = (float) viewX;
++    gu->viewY = (float) viewY;
++    fitToScreen(gu, viewW, viewH);
++}
++
++static void guEndView(MAYBE_UNUSED Renderer* renderer) {}
++static void guApplyProjection(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED const Matrix4f* viewMatrix, MAYBE_UNUSED const Matrix4f* projectionMatrix) {}
++
++static void guSetGuiProjection(Renderer* renderer, int32_t guiW, int32_t guiH, MAYBE_UNUSED int32_t portW, MAYBE_UNUSED int32_t portH, MAYBE_UNUSED bool renderingToUserSurface) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    fitToScreen(gu, guiW, guiH);
++}
++
++static void guBeginGUI(Renderer* renderer, int32_t guiW, int32_t guiH, MAYBE_UNUSED int32_t portX, MAYBE_UNUSED int32_t portY, int32_t portW, int32_t portH, MAYBE_UNUSED int32_t targetSurfaceId) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->viewX = 0.0f;
++    gu->viewY = 0.0f;
++    gu->drawingEnabled = true;
++    guSetGuiProjection(renderer, guiW, guiH, portW, portH, false);
++}
++
++static void guEndGUI(MAYBE_UNUSED Renderer* renderer) {}
++
++// ===[ Speech bubbles ]===
++
++// Remembers a bubble drawn this frame and works out its zoom (see the comment on MAX_BUBBLES).
++// Returns nullptr when the view is already drawn at 1:1 or larger.
++static const GuBubble* recordBubble(GuRenderer* gu, float x0, float y0, float x1, float y1) {
++    if (gu->scaleX >= 0.99f || gu->bubbleCount[0] >= MAX_BUBBLES) return nullptr;
++    GuBubble* b = &gu->bubbles[0][gu->bubbleCount[0]++];
++    b->x0 = fminf(x0, x1);
++    b->y0 = fminf(y0, y1);
++    b->x1 = fmaxf(x0, x1);
++    b->y1 = fmaxf(y0, y1);
++    b->anchorX = b->x0;
++    b->anchorY = b->y0;
++
++    // Screen-space size at the normal scale, and how far it may grow to the right edge of the screen
++    float screenLeft = (b->x0 - gu->viewX) * gu->scaleX + gu->offsetX;
++    float screenTop = (b->y0 - gu->viewY) * gu->scaleY + gu->offsetY;
++    float screenW = (b->x1 - b->x0) * gu->scaleX;
++    float screenH = (b->y1 - b->y0) * gu->scaleY;
++    float zoom = 1.0f / gu->scaleX;
++    if (screenW > 0.0f && screenLeft + screenW * zoom > SCREEN_W) zoom = ((float) SCREEN_W - screenLeft) / screenW;
++    if (zoom < 1.0f) zoom = 1.0f;
++    b->zoom = zoom;
++
++    // Growing downwards past the bottom of the screen: move it up instead (never above the top)
++    float bottom = screenTop + screenH * zoom;
++    b->shiftY = bottom > SCREEN_H ? -fminf(bottom - (float) SCREEN_H, fmaxf(screenTop, 0.0f)) / gu->scaleY : 0.0f;
++    return b;
++}
++
++// The bubble (this frame's, else last frame's) that contains a point, for text drawn inside it
++static const GuBubble* findBubble(GuRenderer* gu, float x, float y) {
++    for (int list = 0; 2 > list; list++) {
++        repeat(gu->bubbleCount[list], i) {
++            const GuBubble* b = &gu->bubbles[list][i];
++            if (x >= b->x0 && x <= b->x1 && y >= b->y0 && y <= b->y1) return b;
++        }
++    }
++    return nullptr;
++}
++
++// ===[ Vtable: sprites ]===
++
++static void guDrawSprite(Renderer* renderer, int32_t tpagIndex, float x, float y, float originX, float originY, float xscale, float yscale, float angleDeg, uint32_t color, float alpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    DataWin* dw = renderer->dataWin;
++    if (0 > tpagIndex || (uint32_t) tpagIndex >= dw->tpag.count) return;
++    TexturePageItem* item = &dw->tpag.items[tpagIndex];
++
++    // The source rectangle sits at (targetX, targetY) inside the sprite's bounding box
++    float lx0 = (float) item->targetX - originX;
++    float ly0 = (float) item->targetY - originY;
++    float g[4][2], s[4][2];
++    transformedQuad(lx0, ly0, lx0 + (float) item->targetWidth, ly0 + (float) item->targetHeight, x, y, xscale, yscale, angleDeg, g);
++
++    const GuBubble* bubble = nullptr;
++    if (gu->tpagIsBubble != nullptr && (uint32_t) tpagIndex < gu->tpagMapped && gu->tpagIsBubble[tpagIndex] && angleDeg == 0.0f) {
++        float bx0 = x - originX * xscale, by0 = y - originY * yscale;
++        bubble = recordBubble(gu, bx0, by0, bx0 + (float) item->boundingWidth * xscale, by0 + (float) item->boundingHeight * yscale);
++    }
++    gu->zoom = bubble;
++    quadToScreen(gu, g, s);
++    gu->zoom = nullptr;
++
++    uint32_t c = toGuColor(color, alpha);
++    const uint32_t cs[4] = { c, c, c, c };
++    if (bubble != nullptr) setFullScreenClip(gu, true);
++    drawTpagRegion(gu, tpagIndex, 0.0f, 0.0f, (float) item->sourceWidth, (float) item->sourceHeight, s, cs);
++    if (bubble != nullptr) setFullScreenClip(gu, false);
++}
++
++static void drawSpritePartCorners(Renderer* renderer, int32_t tpagIndex, float srcOffX, float srcOffY, float srcW, float srcH, float x, float y, float xscale, float yscale, float angleDeg, float pivotX, float pivotY, const uint32_t cs[4]) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (0 > tpagIndex || (uint32_t) tpagIndex >= renderer->dataWin->tpag.count) return;
++
++    // Unrotated corners, then rotate around the pivot
++    float g[4][2];
++    transformedQuad(0.0f, 0.0f, srcW, srcH, x, y, xscale, yscale, 0.0f, g);
++    if (angleDeg != 0.0f) {
++        float rad = angleDeg * ((float) M_PI / 180.0f);
++        float cs0 = cosf(rad), sn = sinf(rad);
++        repeat(4, j) {
++            float dx = g[j][0] - pivotX, dy = g[j][1] - pivotY;
++            g[j][0] = pivotX + cs0 * dx + sn * dy;
++            g[j][1] = pivotY - sn * dx + cs0 * dy;
++        }
++    }
++    float s[4][2];
++    quadToScreen(gu, g, s);
++    drawTpagRegion(gu, tpagIndex, srcOffX, srcOffY, srcOffX + srcW, srcOffY + srcH, s, cs);
++}
++
++static void guDrawSpritePart(Renderer* renderer, int32_t tpagIndex, float srcOffX, float srcOffY, float srcW, float srcH, float x, float y, float xscale, float yscale, float angleDeg, float pivotX, float pivotY, uint32_t color, float alpha) {
++    uint32_t c = toGuColor(color, alpha);
++    const uint32_t cs[4] = { c, c, c, c };
++    drawSpritePartCorners(renderer, tpagIndex, srcOffX, srcOffY, srcW, srcH, x, y, xscale, yscale, angleDeg, pivotX, pivotY, cs);
++}
++
++// GameMaker corner colours go TL, TR, BR, BL; quads here are TL, TR, BL, BR
++static void guDrawSpritePartColor(Renderer* renderer, int32_t tpagIndex, float srcOffX, float srcOffY, float srcW, float srcH, float x, float y, float xscale, float yscale, float angleDeg, float pivotX, float pivotY, uint32_t color1, uint32_t color2, uint32_t color3, uint32_t color4, float alpha) {
++    const uint32_t cs[4] = { toGuColor(color1, alpha), toGuColor(color2, alpha), toGuColor(color4, alpha), toGuColor(color3, alpha) };
++    drawSpritePartCorners(renderer, tpagIndex, srcOffX, srcOffY, srcW, srcH, x, y, xscale, yscale, angleDeg, pivotX, pivotY, cs);
++}
++
++static void guDrawSpritePos(Renderer* renderer, int32_t tpagIndex, float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4, float alpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    DataWin* dw = renderer->dataWin;
++    if (0 > tpagIndex || (uint32_t) tpagIndex >= dw->tpag.count) return;
++    TexturePageItem* item = &dw->tpag.items[tpagIndex];
++
++    // The quad covers the whole bounding box; in source-local coordinates that starts at -targetX
++    const float g[4][2] = { { x1, y1 }, { x2, y2 }, { x4, y4 }, { x3, y3 } };
++    float s[4][2];
++    quadToScreen(gu, g, s);
++    uint32_t c = toGuColor(0xFFFFFF, alpha);
++    const uint32_t cs[4] = { c, c, c, c };
++    drawTpagRegion(gu, tpagIndex, -(float) item->targetX, -(float) item->targetY,
++                   (float) item->boundingWidth - (float) item->targetX, (float) item->boundingHeight - (float) item->targetY, s, cs);
++}
++
++static void guDrawSpriteTiled(Renderer* renderer, int32_t tpagIndex, float originX, float originY, float x, float y, float xscale, float yscale, bool tileX, bool tileY, float roomW, float roomH, uint32_t color, float alpha) {
++    DataWin* dw = renderer->dataWin;
++    if (0 > tpagIndex || (uint32_t) tpagIndex >= dw->tpag.count) return;
++    TexturePageItem* item = &dw->tpag.items[tpagIndex];
++
++    float axScale = fabsf(xscale), ayScale = fabsf(yscale);
++    float tileW = (float) item->boundingWidth * axScale;
++    float tileH = (float) item->boundingHeight * ayScale;
++    if (0 >= tileW || 0 >= tileH) return;
++
++    float startX, endX, startY, endY;
++    if (tileX) {
++        startX = fmodf(x - originX * axScale, tileW);
++        if (startX > 0) startX -= tileW;
++        endX = roomW;
++    } else {
++        startX = x - originX * axScale;
++        endX = startX + tileW;
++    }
++    if (tileY) {
++        startY = fmodf(y - originY * ayScale, tileH);
++        if (startY > 0) startY -= tileH;
++        endY = roomH;
++    } else {
++        startY = y - originY * ayScale;
++        endY = startY + tileH;
++    }
++
++    int32_t tilesX = tileX ? ((int32_t) ((endX - startX) / tileW) + 1) : 1;
++    int32_t tilesY = tileY ? ((int32_t) ((endY - startY) / tileH) + 1) : 1;
++    repeat(tilesY, iy) {
++        float dy = startY + (float) iy * tileH;
++        if (dy >= endY) break;
++        repeat(tilesX, ix) {
++            float dx = startX + (float) ix * tileW;
++            if (dx >= endX) break;
++            // Same placement as drawSprite with the origin folded into the tile position
++            guDrawSprite(renderer, tpagIndex, dx + originX * axScale, dy + originY * ayScale, originX, originY, xscale, yscale, 0.0f, color, alpha);
++        }
++    }
++}
++
++static void guDrawTiledPart(Renderer* renderer, int32_t tpagIndex, int32_t srcX, int32_t srcY, int32_t srcW, int32_t srcH, float dstX, float dstY, float dstW, float dstH, uint32_t color, float alpha) {
++    if (0 > tpagIndex || (uint32_t) tpagIndex >= renderer->dataWin->tpag.count) return;
++    if (0 >= srcW || 0 >= srcH) return;
++    int32_t tilesY = (int32_t) (dstH / (float) srcH) + 2;
++    int32_t tilesX = (int32_t) (dstW / (float) srcW) + 2;
++    repeat(tilesY, iy) {
++        float rowY = dstY + (float) iy * (float) srcH;
++        if (rowY >= dstY + dstH) break;
++        float rowH = fminf((float) srcH, dstY + dstH - rowY);
++        repeat(tilesX, ix) {
++            float colX = dstX + (float) ix * (float) srcW;
++            if (colX >= dstX + dstW) break;
++            float colW = fminf((float) srcW, dstX + dstW - colX);
++            guDrawSpritePart(renderer, tpagIndex, (float) srcX, (float) srcY, colW, rowH, colX, rowY, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, color, alpha);
++        }
++    }
++}
++
++static void guDrawTile(Renderer* renderer, RoomTile* tile, float offsetX, float offsetY) {
++    int32_t tpagIndex = Renderer_resolveObjectTPAGIndex(renderer->dataWin, tile);
++    if (0 > tpagIndex) return;
++    TexturePageItem* item = &renderer->dataWin->tpag.items[tpagIndex];
++
++    // Tile source coordinates are in the background's bounding box; clamp them to the stored content
++    int32_t srcX = tile->sourceX, srcY = tile->sourceY;
++    int32_t srcW = (int32_t) tile->width, srcH = (int32_t) tile->height;
++    float drawX = (float) tile->x + offsetX;
++    float drawY = (float) tile->y + offsetY;
++    if (item->targetX > srcX) {
++        int32_t clip = item->targetX - srcX;
++        drawX += (float) clip * tile->scaleX;
++        srcW -= clip;
++        srcX = item->targetX;
++    }
++    if (item->targetY > srcY) {
++        int32_t clip = item->targetY - srcY;
++        drawY += (float) clip * tile->scaleY;
++        srcH -= clip;
++        srcY = item->targetY;
++    }
++    int32_t right = item->targetX + item->sourceWidth;
++    int32_t bottom = item->targetY + item->sourceHeight;
++    if (srcX + srcW > right) srcW = right - srcX;
++    if (srcY + srcH > bottom) srcH = bottom - srcY;
++    if (0 >= srcW || 0 >= srcH) return;
++
++    guDrawSpritePart(renderer, tpagIndex, (float) (srcX - item->targetX), (float) (srcY - item->targetY), (float) srcW, (float) srcH,
++                     drawX, drawY, tile->scaleX, tile->scaleY, 0.0f, 0.0f, 0.0f, tile->color & 0xFFFFFF, tile->alpha);
++}
++
++// ===[ Vtable: shapes ]===
++
++static void guDrawRectangleColor(Renderer* renderer, float x1, float y1, float x2, float y2, uint32_t color1, uint32_t color2, uint32_t color3, uint32_t color4, float alpha, bool outline) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (outline) {
++        // One game pixel wide edges
++        uint32_t top[4] = { toGuColor(color1, alpha), toGuColor(color2, alpha), toGuColor(color1, alpha), toGuColor(color2, alpha) };
++        uint32_t bottom[4] = { toGuColor(color4, alpha), toGuColor(color3, alpha), toGuColor(color4, alpha), toGuColor(color3, alpha) };
++        uint32_t left[4] = { toGuColor(color1, alpha), toGuColor(color1, alpha), toGuColor(color4, alpha), toGuColor(color4, alpha) };
++        uint32_t right[4] = { toGuColor(color2, alpha), toGuColor(color2, alpha), toGuColor(color3, alpha), toGuColor(color3, alpha) };
++        const float edges[4][4] = {
++            { x1, y1, x2 + 1.0f, y1 + 1.0f },
++            { x1, y2, x2 + 1.0f, y2 + 1.0f },
++            { x1, y1 + 1.0f, x1 + 1.0f, y2 },
++            { x2, y1 + 1.0f, x2 + 1.0f, y2 },
++        };
++        const uint32_t* colors[4] = { top, bottom, left, right };
++        repeat(4, e) {
++            const float g[4][2] = { { edges[e][0], edges[e][1] }, { edges[e][2], edges[e][1] }, { edges[e][0], edges[e][3] }, { edges[e][2], edges[e][3] } };
++            float s[4][2];
++            quadToScreen(gu, g, s);
++            drawUntexturedQuad(gu, s, colors[e]);
++        }
++        return;
++    }
++    const float g[4][2] = { { x1, y1 }, { x2, y1 }, { x1, y2 }, { x2, y2 } };
++    float s[4][2];
++    quadToScreen(gu, g, s);
++    const uint32_t cs[4] = { toGuColor(color1, alpha), toGuColor(color2, alpha), toGuColor(color4, alpha), toGuColor(color3, alpha) };
++    drawUntexturedQuad(gu, s, cs);
++}
++
++static void guDrawRectangle(Renderer* renderer, float x1, float y1, float x2, float y2, uint32_t color, float alpha, bool outline) {
++    guDrawRectangleColor(renderer, x1, y1, x2, y2, color, color, color, color, alpha, outline);
++}
++
++static void guDrawLineColor(Renderer* renderer, float x1, float y1, float x2, float y2, float width, uint32_t color1, uint32_t color2, float alpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    float dx = x2 - x1, dy = y2 - y1;
++    float len = sqrtf(dx * dx + dy * dy);
++    if (len <= 0.0f) return;
++    float half = fmaxf(width, 1.0f) * 0.5f;
++    float nx = -dy / len * half, ny = dx / len * half;
++    const float g[4][2] = { { x1 + nx, y1 + ny }, { x2 + nx, y2 + ny }, { x1 - nx, y1 - ny }, { x2 - nx, y2 - ny } };
++    float s[4][2];
++    quadToScreen(gu, g, s);
++    uint32_t c1 = toGuColor(color1, alpha), c2 = toGuColor(color2, alpha);
++    const uint32_t cs[4] = { c1, c2, c1, c2 };
++    drawUntexturedQuad(gu, s, cs);
++}
++
++static void guDrawLine(Renderer* renderer, float x1, float y1, float x2, float y2, float width, uint32_t color, float alpha) {
++    guDrawLineColor(renderer, x1, y1, x2, y2, width, color, color, alpha);
++}
++
++static void guDrawTriangle(Renderer* renderer, float x1, float y1, float x2, float y2, float x3, float y3, uint32_t color1, uint32_t color2, uint32_t color3, float alpha, bool outline) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (outline) {
++        guDrawLineColor(renderer, x1, y1, x2, y2, 1.0f, color1, color2, alpha);
++        guDrawLineColor(renderer, x2, y2, x3, y3, 1.0f, color2, color3, alpha);
++        guDrawLineColor(renderer, x3, y3, x1, y1, 1.0f, color3, color1, alpha);
++        return;
++    }
++    if (!gu->drawingEnabled) return;
++    bindPage(gu, -1, false);
++    flushBatch(gu);
++    GuVertex* v = (GuVertex*) sceGuGetMemory(3 * sizeof(GuVertex));
++    const float xs[3] = { x1, x2, x3 }, ys[3] = { y1, y2, y3 };
++    const uint32_t cs[3] = { color1, color2, color3 };
++    repeat(3, j) {
++        toScreen(gu, xs[j], ys[j], &v[j].x, &v[j].y);
++        v[j].z = 0.0f;
++        v[j].u = v[j].v = 0.0f;
++        v[j].color = toGuColor(cs[j], alpha);
++    }
++    sceGuDrawArray(GU_TRIANGLES, GU_VERTEX_FORMAT, 3, nullptr, v);
++}
++
++// ===[ Vtable: draw_primitive (untextured) ]===
++
++static void guPrimitiveBegin(Renderer* renderer, int32_t kind) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->primitiveKind = kind;
++    gu->primitiveCount = 0;
++    if (gu->primitiveVertices == nullptr) gu->primitiveVertices = (GuVertex*) safeMalloc(sizeof(GuVertex) * MAX_PRIMITIVE_VERTICES);
++}
++
++static void guPrimitiveBeginTexture(Renderer* renderer, int32_t kind, MAYBE_UNUSED int32_t texture) {
++    guPrimitiveBegin(renderer, kind);
++}
++
++static void guDrawVertex(Renderer* renderer, float x, float y, MAYBE_UNUSED float z, uint32_t color, float alpha, MAYBE_UNUSED float u, MAYBE_UNUSED float v) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (gu->primitiveVertices == nullptr || gu->primitiveCount >= MAX_PRIMITIVE_VERTICES) return;
++    GuVertex* vert = &gu->primitiveVertices[gu->primitiveCount++];
++    toScreen(gu, x, y, &vert->x, &vert->y);
++    vert->z = 0.0f;
++    vert->u = vert->v = 0.0f;
++    vert->color = toGuColor(color, alpha);
++}
++
++static void guPrimitiveEnd(Renderer* renderer) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (!gu->drawingEnabled || gu->primitiveCount == 0) return;
++    int prim;
++    switch (gu->primitiveKind) {
++        case PR_POINTLIST: prim = GU_POINTS; break;
++        case PR_LINELIST: prim = GU_LINES; break;
++        case PR_LINESTRIP: prim = GU_LINE_STRIP; break;
++        case PR_TRIANGLESTRIP: prim = GU_TRIANGLE_STRIP; break;
++        case PR_TRIANGLEFAN: prim = GU_TRIANGLE_FAN; break;
++        default: prim = GU_TRIANGLES; break;
++    }
++    bindPage(gu, -1, false);
++    flushBatch(gu);
++    GuVertex* v = (GuVertex*) sceGuGetMemory(gu->primitiveCount * sizeof(GuVertex));
++    memcpy(v, gu->primitiveVertices, gu->primitiveCount * sizeof(GuVertex));
++    sceGuDrawArray(prim, GU_VERTEX_FORMAT, (int) gu->primitiveCount, nullptr, v);
++    gu->primitiveCount = 0;
++}
++
++// ===[ Vtable: text ]===
++
++// Draws one glyph at local position (lx, ly) in text space; screen = base + local * scale
++static void drawGlyph(GuRenderer* gu, DataWin* dw, Font* font, FontGlyph* glyph, float lx, float ly, float baseX, float baseY, float scaleX, float scaleY, const uint32_t cs[4]) {
++    int32_t tpagIndex;
++    float rx0, ry0;
++    if (font->isSpriteFont) {
++        if (0 > font->spriteIndex || (uint32_t) font->spriteIndex >= dw->sprt.count) return;
++        Sprite* sprite = &dw->sprt.sprites[font->spriteIndex];
++        int32_t glyphIndex = (int32_t) (glyph - font->glyphs);
++        if (0 > glyphIndex || glyphIndex >= (int32_t) sprite->textureCount) return;
++        tpagIndex = sprite->tpagIndices[glyphIndex];
++        if (0 > tpagIndex) return;
++        // Sprite-font glyphs sit at the cell offset (see gs_renderer.c)
++        ly += (float) (int32_t) dw->tpag.items[tpagIndex].targetY - (float) font->spriteOriginYAdjust;
++        rx0 = 0.0f;
++        ry0 = 0.0f;
++    } else {
++        tpagIndex = font->tpagIndex;
++        rx0 = (float) glyph->sourceX;
++        ry0 = (float) glyph->sourceY;
++    }
++    float x0 = baseX + lx * scaleX, y0 = baseY + ly * scaleY;
++    float x1 = x0 + (float) glyph->sourceWidth * scaleX, y1 = y0 + (float) glyph->sourceHeight * scaleY;
++    const float s[4][2] = { { x0, y0 }, { x1, y0 }, { x0, y1 }, { x1, y1 } };
++    drawTpagRegion(gu, tpagIndex, rx0, ry0, rx0 + (float) glyph->sourceWidth, ry0 + (float) glyph->sourceHeight, s, cs);
++}
++
++// Shared by drawText and drawTextColor. c1..c4 are GameMaker corner colours (TL, TR, BR, BL) across each line.
++static void drawTextInternal(Renderer* renderer, const char* text, float x, float y, float xscale, float yscale, int32_t c1, int32_t c2, int32_t c3, int32_t c4, float alpha, float lineSeparation) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    DataWin* dw = renderer->dataWin;
++    if (0 > renderer->drawFont || (uint32_t) renderer->drawFont >= dw->font.count) return;
++    Font* font = &dw->font.fonts[renderer->drawFont];
++
++    int32_t textLen = (int32_t) strlen(text);
++    if (textLen == 0) return;
++    bool gradient = !(c1 == c2 && c1 == c3 && c1 == c4);
++
++    float scaleX = xscale * font->scaleX * gu->scaleX;
++    float scaleY = yscale * font->scaleY * gu->scaleY;
++    float baseX, baseY;
++    const GuBubble* bubble = findBubble(gu, x, y);
++    if (bubble != nullptr) {
++        scaleX *= bubble->zoom;
++        scaleY *= bubble->zoom;
++        setFullScreenClip(gu, true);
++    }
++    gu->zoom = bubble;
++    toScreen(gu, x, y, &baseX, &baseY);
++    gu->zoom = nullptr;
++
++    int32_t lineCount = TextUtils_countLines(text, textLen);
++    // Caller-supplied separation is in world pre-scale pixels; divide by font->scaleY so the transform restores it
++    float lineStride = (0.0f > lineSeparation) ? TextUtils_lineStride(font) : (lineSeparation / (font->scaleY != 0.0f ? font->scaleY : 1.0f));
++    float valignOffset = 0.0f;
++    if (renderer->drawValign == 1) valignOffset = -(float) lineCount * lineStride / 2.0f;
++    else if (renderer->drawValign == 2) valignOffset = -(float) lineCount * lineStride;
++
++    float cursorY = valignOffset - (float) font->ascenderOffset;
++    int32_t lineStart = 0;
++    while (textLen >= lineStart) {
++        int32_t lineEnd = lineStart;
++        while (textLen > lineEnd && !TextUtils_isNewlineChar(text[lineEnd])) lineEnd++;
++        int32_t lineLen = lineEnd - lineStart;
++        const char* line = text + lineStart;
++
++        float lineWidth = (renderer->drawHalign != 0 || gradient) ? TextUtils_measureLineWidth(font, line, lineLen) : 0.0f;
++        float cursorX = 0.0f;
++        if (renderer->drawHalign == 1) cursorX = -lineWidth / 2.0f;
++        else if (renderer->drawHalign == 2) cursorX = -lineWidth;
++        float gradientX = 0.0f;
++
++        int32_t pos = 0;
++        uint16_t ch = 0;
++        bool hasCh = lineLen > pos;
++        if (hasCh) ch = TextUtils_decodeUtf8(line, lineLen, &pos);
++        while (hasCh) {
++            FontGlyph* glyph = TextUtils_findGlyph(font, ch);
++            uint16_t nextCh = 0;
++            bool hasNext = lineLen > pos;
++            if (hasNext) nextCh = TextUtils_decodeUtf8(line, lineLen, &pos);
++
++            if (glyph != nullptr) {
++                if (glyph->sourceWidth > 0 && glyph->sourceHeight > 0 && ch != ' ') {
++                    uint32_t cs[4];
++                    if (gradient) {
++                        float left = lineWidth > 0.0f ? gradientX / lineWidth : 0.0f;
++                        float right = lineWidth > 0.0f ? (gradientX + (float) glyph->shift) / lineWidth : 1.0f;
++                        cs[0] = toGuColor((uint32_t) Color_lerp(c1, c2, left), alpha);
++                        cs[1] = toGuColor((uint32_t) Color_lerp(c1, c2, right), alpha);
++                        cs[2] = toGuColor((uint32_t) Color_lerp(c4, c3, left), alpha);
++                        cs[3] = toGuColor((uint32_t) Color_lerp(c4, c3, right), alpha);
++                    } else {
++                        cs[0] = cs[1] = cs[2] = cs[3] = toGuColor((uint32_t) c1, alpha);
++                    }
++                    drawGlyph(gu, dw, font, glyph, cursorX + (float) glyph->offset, cursorY, baseX, baseY, scaleX, scaleY, cs);
++                }
++                cursorX += (float) glyph->shift;
++                gradientX += (float) glyph->shift;
++                if (hasNext) {
++                    float kern = TextUtils_getKerningOffset(glyph, nextCh);
++                    cursorX += kern;
++                    gradientX += kern;
++                }
++            }
++            ch = nextCh;
++            hasCh = hasNext;
++        }
++
++        cursorY += lineStride;
++        if (textLen > lineEnd) {
++            lineStart = TextUtils_skipNewline(text, lineEnd, textLen);
++        } else {
++            break;
++        }
++    }
++    if (bubble != nullptr) setFullScreenClip(gu, false);
++}
++
++static void guDrawText(Renderer* renderer, const char* text, float x, float y, float xscale, float yscale, MAYBE_UNUSED float angleDeg, float lineSeparation) {
++    int32_t c = (int32_t) renderer->drawColor;
++    drawTextInternal(renderer, text, x, y, xscale, yscale, c, c, c, c, renderer->drawAlpha, lineSeparation);
++}
++
++static void guDrawTextColor(Renderer* renderer, const char* text, float x, float y, float xscale, float yscale, MAYBE_UNUSED float angleDeg, int32_t c1, int32_t c2, int32_t c3, int32_t c4, float alpha, float lineSeparation) {
++    drawTextInternal(renderer, text, x, y, xscale, yscale, c1, c2, c3, c4, alpha, lineSeparation);
++}
++
++// ===[ Vtable: frame and GPU state ]===
++
++static void guFlush(MAYBE_UNUSED Renderer* renderer) {}
++
++static void guClearScreen(Renderer* renderer, uint32_t color, float alpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (!gu->drawingEnabled || !gu->listOpen) return;
++    flushBatch(gu);
++    sceGuClearColor(toGuColor(color, alpha));
++    sceGuClear(GU_COLOR_BUFFER_BIT);
++}
++
++static int32_t guCreateSpriteFromSurface(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t surfaceID, MAYBE_UNUSED int32_t x, MAYBE_UNUSED int32_t y, MAYBE_UNUSED int32_t w, MAYBE_UNUSED int32_t h, MAYBE_UNUSED bool removeback, MAYBE_UNUSED bool smooth, MAYBE_UNUSED int32_t xorig, MAYBE_UNUSED int32_t yorig) {
++    return -1;
++}
++
++static void guDeleteSprite(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t spriteIndex) {}
++
++static int blendFactorToGu(int32_t factor, bool isSource, unsigned int* fix) {
++    switch (factor) {
++        case bm_zero: *fix = 0x000000; return GU_FIX;
++        case bm_one: *fix = 0xFFFFFF; return GU_FIX;
++        case bm_src_color: return isSource ? GU_DST_COLOR : GU_SRC_COLOR;
++        case bm_inv_src_color: return isSource ? GU_ONE_MINUS_DST_COLOR : GU_ONE_MINUS_SRC_COLOR;
++        case bm_src_alpha: return GU_SRC_ALPHA;
++        case bm_inv_src_alpha: return GU_ONE_MINUS_SRC_ALPHA;
++        case bm_dest_alpha: return GU_DST_ALPHA;
++        case bm_inv_dest_alpha: return GU_ONE_MINUS_DST_ALPHA;
++        case bm_dest_color: return isSource ? GU_DST_COLOR : GU_SRC_COLOR;
++        case bm_inv_dest_color: return isSource ? GU_ONE_MINUS_DST_COLOR : GU_ONE_MINUS_SRC_COLOR;
++        default: return GU_SRC_ALPHA;
++    }
++}
++
++static void applyBlend(GuRenderer* gu) {
++    if (!gu->listOpen) return;
++    flushBatch(gu);
++    if (!gu->blendEnable) {
++        sceGuDisable(GU_BLEND);
++        return;
++    }
++    sceGuEnable(GU_BLEND);
++    switch (gu->blendMode) {
++        case bm_add: sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0xFFFFFF); return;
++        case bm_subtract: sceGuBlendFunc(GU_REVERSE_SUBTRACT, GU_SRC_ALPHA, GU_FIX, 0, 0xFFFFFF); return;
++        case bm_max: sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_COLOR, 0, 0); return;
++        case -1: {
++            // Custom factors from gpu_set_blendmode_ext
++            unsigned int srcFix = 0, dstFix = 0;
++            int src = blendFactorToGu(gu->blendFactors.src, true, &srcFix);
++            int dst = blendFactorToGu(gu->blendFactors.dst, false, &dstFix);
++            sceGuBlendFunc(GU_ADD, src, dst, srcFix, dstFix);
++            return;
++        }
++        default: sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0); return;
++    }
++}
++
++static BlendFactors guGpuGetBlendFactors(Renderer* renderer) { return ((GuRenderer*) renderer)->blendFactors; }
++static int32_t guGpuGetBlendMode(Renderer* renderer) { return ((GuRenderer*) renderer)->blendMode; }
++
++static void guGpuSetBlendMode(Renderer* renderer, int32_t mode) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->blendMode = mode;
++    applyBlend(gu);
++}
++
++static void guGpuSetBlendModeExt(Renderer* renderer, int32_t sfactor, int32_t dfactor, int32_t sfactorAlpha, int32_t dfactorAlpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->blendFactors.src = sfactor;
++    gu->blendFactors.dst = dfactor;
++    gu->blendFactors.srcAlpha = sfactorAlpha;
++    gu->blendFactors.dstAlpha = dfactorAlpha;
++    gu->blendMode = -1;
++    applyBlend(gu);
++}
++
++static void guGpuSetBlendEnable(Renderer* renderer, bool enable) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->blendEnable = enable;
++    applyBlend(gu);
++}
++
++static bool guGpuGetBlendEnable(Renderer* renderer) { return ((GuRenderer*) renderer)->blendEnable; }
++
++static void guGpuSetTexFilter(Renderer* renderer, bool enable) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    renderer->texFilter = enable;
++    gu->boundPage = -2; // re-apply the filter on the next bind
++}
++
++static void applyAlphaTest(GuRenderer* gu) {
++    if (!gu->listOpen) return;
++    flushBatch(gu);
++    if (gu->alphaTestEnable) {
++        sceGuAlphaFunc(GU_GREATER, gu->alphaTestRef, 0xFF);
++        sceGuEnable(GU_ALPHA_TEST);
++    } else {
++        sceGuDisable(GU_ALPHA_TEST);
++    }
++}
++
++static void guGpuSetAlphaTestEnable(Renderer* renderer, bool enable) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->alphaTestEnable = enable;
++    applyAlphaTest(gu);
++}
++
++static bool guGpuGetAlphaTestEnable(Renderer* renderer) { return ((GuRenderer*) renderer)->alphaTestEnable; }
++
++static void guGpuSetAlphaTestRef(Renderer* renderer, uint8_t ref) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->alphaTestRef = ref;
++    applyAlphaTest(gu);
++}
++
++static void guGpuSetColorWriteEnable(Renderer* renderer, bool red, bool green, bool blue, bool alpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->colorWriteR = red;
++    gu->colorWriteG = green;
++    gu->colorWriteB = blue;
++    gu->colorWriteA = alpha;
++    if (gu->listOpen) {
++        flushBatch(gu);
++        // sceGuPixelMask bits set = channel NOT written
++        unsigned int mask = (red ? 0 : 0x000000FF) | (green ? 0 : 0x0000FF00) | (blue ? 0 : 0x00FF0000) | (alpha ? 0 : 0xFF000000);
++        sceGuPixelMask(mask);
++    }
++}
++
++static void guGpuGetColorWriteEnable(Renderer* renderer, bool* red, bool* green, bool* blue, bool* alpha) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (red) *red = gu->colorWriteR;
++    if (green) *green = gu->colorWriteG;
++    if (blue) *blue = gu->colorWriteB;
++    if (alpha) *alpha = gu->colorWriteA;
++}
++
++static void guGpuSetFog(Renderer* renderer, bool enable, uint32_t color, MAYBE_UNUSED float start, MAYBE_UNUSED float end) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->fogEnable = enable;
++    gu->fogColor = color;
++}
++
++// ===[ Vtable: surfaces (bookkeeping only; drawing into user surfaces is skipped) ]===
++
++static int32_t guCreateSurface(Renderer* renderer, int32_t width, int32_t height) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    uint32_t id = gu->surfaceCount++;
++    gu->surfaces = (GuSurface*) safeRealloc(gu->surfaces, gu->surfaceCount * sizeof(GuSurface));
++    gu->surfaces[id].width = width;
++    gu->surfaces[id].height = height;
++    gu->surfaces[id].exists = true;
++    return (int32_t) id;
++}
++
++static bool guSurfaceExists(Renderer* renderer, int32_t surfaceID) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (0 > surfaceID || (uint32_t) surfaceID >= gu->surfaceCount) return false;
++    return gu->surfaces[surfaceID].exists;
++}
++
++static bool guSetRenderTarget(Renderer* renderer, int32_t surfaceID, MAYBE_UNUSED bool implicitApplicationSurface) {
++    GuRenderer* gu = (GuRenderer*) renderer;
++    if (surfaceID == APPLICATION_SURFACE_ID || surfaceID == RENDER_TARGET_HOST_FRAMEBUFFER) {
++        gu->drawingEnabled = true;
++        return true;
++    }
++    if (!guSurfaceExists(renderer, surfaceID)) return false;
++    gu->drawingEnabled = false;
++    return true;
++}
++
++static int32_t guEnsureApplicationSurface(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t width, MAYBE_UNUSED int32_t height) {
++    return APPLICATION_SURFACE_ID;
++}
++
++static float guGetSurfaceWidth(Renderer* renderer, int32_t surfaceID) {
++    if (!guSurfaceExists(renderer, surfaceID)) return 0.0f;
++    return (float) ((GuRenderer*) renderer)->surfaces[surfaceID].width;
++}
++
++static float guGetSurfaceHeight(Renderer* renderer, int32_t surfaceID) {
++    if (!guSurfaceExists(renderer, surfaceID)) return 0.0f;
++    return (float) ((GuRenderer*) renderer)->surfaces[surfaceID].height;
++}
++
++static void guDrawSurface(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t surfaceID, MAYBE_UNUSED int32_t srcLeft, MAYBE_UNUSED int32_t srcTop, MAYBE_UNUSED int32_t srcWidth, MAYBE_UNUSED int32_t srcHeight, MAYBE_UNUSED float x, MAYBE_UNUSED float y, MAYBE_UNUSED float xscale, MAYBE_UNUSED float yscale, MAYBE_UNUSED float angleDeg, MAYBE_UNUSED uint32_t color, MAYBE_UNUSED float alpha) {}
++static void guDrawSurfaceColor(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t surfaceID, MAYBE_UNUSED int32_t srcLeft, MAYBE_UNUSED int32_t srcTop, MAYBE_UNUSED int32_t srcWidth, MAYBE_UNUSED int32_t srcHeight, MAYBE_UNUSED float x, MAYBE_UNUSED float y, MAYBE_UNUSED float xscale, MAYBE_UNUSED float yscale, MAYBE_UNUSED float angleDeg, MAYBE_UNUSED uint32_t color1, MAYBE_UNUSED uint32_t color2, MAYBE_UNUSED uint32_t color3, MAYBE_UNUSED uint32_t color4, MAYBE_UNUSED float alpha) {}
++static void guDrawSurfaceTiled(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t surfaceID, MAYBE_UNUSED float x, MAYBE_UNUSED float y, MAYBE_UNUSED float xscale, MAYBE_UNUSED float yscale, MAYBE_UNUSED float roomW, MAYBE_UNUSED float roomH, MAYBE_UNUSED uint32_t color, MAYBE_UNUSED float alpha) {}
++
++static void guSurfaceResize(Renderer* renderer, int32_t surfaceID, int32_t width, int32_t height) {
++    if (!guSurfaceExists(renderer, surfaceID)) return;
++    GuRenderer* gu = (GuRenderer*) renderer;
++    gu->surfaces[surfaceID].width = width;
++    gu->surfaces[surfaceID].height = height;
++}
++
++static void guSurfaceFree(Renderer* renderer, int32_t surfaceID) {
++    if (!guSurfaceExists(renderer, surfaceID)) return;
++    ((GuRenderer*) renderer)->surfaces[surfaceID].exists = false;
++}
++
++static void guSurfaceCopy(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t destSurfaceID, MAYBE_UNUSED int32_t destX, MAYBE_UNUSED int32_t destY, MAYBE_UNUSED int32_t srcSurfaceID, MAYBE_UNUSED int32_t srcX, MAYBE_UNUSED int32_t srcY, MAYBE_UNUSED int32_t srcW, MAYBE_UNUSED int32_t srcH, MAYBE_UNUSED bool part) {}
++static bool guSurfaceGetPixels(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t surfaceID, MAYBE_UNUSED uint8_t* outRGBA) { return false; }
++
++// ===[ Vtable: shaders and texture queries (unsupported) ]===
++
++static void guGpuSetShader(Renderer* renderer, int32_t shaderIndex) { renderer->currentShader = shaderIndex; }
++static void guGpuResetShader(Renderer* renderer) { renderer->currentShader = -1; }
++static int32_t guShaderGetUniform(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t shaderIndex, MAYBE_UNUSED char* uniform) { return -1; }
++static int32_t guShaderGetSamplerIndex(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t shaderIndex, MAYBE_UNUSED char* uniform) { return -1; }
++static void guShaderSetUniformF(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t handle, MAYBE_UNUSED int32_t count, MAYBE_UNUSED float v1, MAYBE_UNUSED float v2, MAYBE_UNUSED float v3, MAYBE_UNUSED float v4) {}
++static void guShaderSetUniformFArray(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t handle, MAYBE_UNUSED float* values, MAYBE_UNUSED uint32_t count) {}
++static void guShaderSetUniformI(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t handle, MAYBE_UNUSED int32_t count, MAYBE_UNUSED int32_t v1, MAYBE_UNUSED int32_t v2, MAYBE_UNUSED int32_t v3, MAYBE_UNUSED int32_t v4) {}
++static uint32_t guSpriteGetTexture(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t tpagIndex) { return 0; }
++static uint32_t guSurfaceGetTexture(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t surfaceID) { return 0; }
++static float guTextureGetTexelWidth(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED uint32_t texID) { return 1.0f; }
++static float guTextureGetTexelHeight(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED uint32_t texID) { return 1.0f; }
++static bool guTextureGetUVs(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED uint32_t texID, MAYBE_UNUSED float* outUVs) { return false; }
++static void guTextureSetStage(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t slot, MAYBE_UNUSED uint32_t texID) {}
++static bool guShaderIsCompiled(MAYBE_UNUSED Renderer* renderer, MAYBE_UNUSED int32_t shader) { return false; }
++static bool guShadersSupported(void) { return false; }
++
++static void guSetMatrix(Renderer* renderer, int32_t matrixType, Matrix4f matrix) {
++    if (matrixType >= 0 && matrixType < MATRICES_MAX) renderer->gmlMatrices[matrixType] = matrix;
++}
++
++static RendererVtable guVtable;
++
++// ===[ Public API ]===
++
++Renderer* GuRenderer_create(const char* dataWinPath) {
++    GuRenderer* gu = (GuRenderer*) safeCalloc(1, sizeof(GuRenderer));
++    gu->base.vtable = &guVtable;
++    guVtable.init = guInit;
++    guVtable.destroy = guDestroy;
++    guVtable.beginFrame = guBeginFrame;
++    guVtable.endFrameInit = guEndFrameInit;
++    guVtable.endFrameEnd = guEndFrameEnd;
++    guVtable.beginView = guBeginView;
++    guVtable.endView = guEndView;
++    guVtable.applyProjection = guApplyProjection;
++    guVtable.beginGUI = guBeginGUI;
++    guVtable.setGuiProjection = guSetGuiProjection;
++    guVtable.endGUI = guEndGUI;
++    guVtable.drawSprite = guDrawSprite;
++    guVtable.drawSpritePart = guDrawSpritePart;
++    guVtable.drawSpritePartColor = guDrawSpritePartColor;
++    guVtable.drawSpritePos = guDrawSpritePos;
++    guVtable.drawRectangle = guDrawRectangle;
++    guVtable.drawRectangleColor = guDrawRectangleColor;
++    guVtable.drawLine = guDrawLine;
++    guVtable.drawLineColor = guDrawLineColor;
++    guVtable.drawTriangle = guDrawTriangle;
++    guVtable.drawText = guDrawText;
++    guVtable.drawTextColor = guDrawTextColor;
++    guVtable.primitiveBegin = guPrimitiveBegin;
++    guVtable.primitiveBeginTexture = guPrimitiveBeginTexture;
++    guVtable.primitiveEnd = guPrimitiveEnd;
++    guVtable.drawVertex = guDrawVertex;
++    guVtable.flush = guFlush;
++    guVtable.clearScreen = guClearScreen;
++    guVtable.createSpriteFromSurface = guCreateSpriteFromSurface;
++    guVtable.deleteSprite = guDeleteSprite;
++    guVtable.gpuGetBlendFactors = guGpuGetBlendFactors;
++    guVtable.gpuGetBlendMode = guGpuGetBlendMode;
++    guVtable.gpuSetBlendMode = guGpuSetBlendMode;
++    guVtable.gpuSetBlendModeExt = guGpuSetBlendModeExt;
++    guVtable.gpuSetBlendEnable = guGpuSetBlendEnable;
++    guVtable.gpuSetTexFilter = guGpuSetTexFilter;
++    guVtable.gpuSetAlphaTestEnable = guGpuSetAlphaTestEnable;
++    guVtable.gpuGetAlphaTestEnable = guGpuGetAlphaTestEnable;
++    guVtable.gpuSetAlphaTestRef = guGpuSetAlphaTestRef;
++    guVtable.gpuSetColorWriteEnable = guGpuSetColorWriteEnable;
++    guVtable.gpuGetColorWriteEnable = guGpuGetColorWriteEnable;
++    guVtable.gpuGetBlendEnable = guGpuGetBlendEnable;
++    guVtable.gpuSetFog = guGpuSetFog;
++    guVtable.drawTile = guDrawTile;
++    guVtable.drawSpriteTiled = guDrawSpriteTiled;
++    guVtable.drawTiledPart = guDrawTiledPart;
++    guVtable.createSurface = guCreateSurface;
++    guVtable.surfaceExists = guSurfaceExists;
++    guVtable.setRenderTarget = guSetRenderTarget;
++    guVtable.ensureApplicationSurface = guEnsureApplicationSurface;
++    guVtable.getSurfaceWidth = guGetSurfaceWidth;
++    guVtable.getSurfaceHeight = guGetSurfaceHeight;
++    guVtable.drawSurface = guDrawSurface;
++    guVtable.drawSurfaceColor = guDrawSurfaceColor;
++    guVtable.drawSurfaceTiled = guDrawSurfaceTiled;
++    guVtable.surfaceResize = guSurfaceResize;
++    guVtable.surfaceFree = guSurfaceFree;
++    guVtable.surfaceCopy = guSurfaceCopy;
++    guVtable.surfaceGetPixels = guSurfaceGetPixels;
++    guVtable.gpuSetShader = guGpuSetShader;
++    guVtable.gpuResetShader = guGpuResetShader;
++    guVtable.shaderGetUniform = guShaderGetUniform;
++    guVtable.shaderGetSamplerIndex = guShaderGetSamplerIndex;
++    guVtable.shaderSetUniformF = guShaderSetUniformF;
++    guVtable.shaderSetUniformFArray = guShaderSetUniformFArray;
++    guVtable.shaderSetUniformI = guShaderSetUniformI;
++    guVtable.spriteGetTexture = guSpriteGetTexture;
++    guVtable.surfaceGetTexture = guSurfaceGetTexture;
++    guVtable.textureGetTexelWidth = guTextureGetTexelWidth;
++    guVtable.textureGetTexelHeight = guTextureGetTexelHeight;
++    guVtable.textureGetUVs = guTextureGetUVs;
++    guVtable.textureSetStage = guTextureSetStage;
++    guVtable.shaderIsCompiled = guShaderIsCompiled;
++    guVtable.shadersSupported = guShadersSupported;
++    guVtable.setMatrix = guSetMatrix;
++
++    // texturas.utpt lives next to data.win
++    const char* slash = strrchr(dataWinPath, '/');
++    size_t dirLen = slash != nullptr ? (size_t) (slash - dataWinPath + 1) : 0;
++    gu->texturesPath = (char*) safeMalloc(dirLen + sizeof("texturas.utpt"));
++    memcpy(gu->texturesPath, dataWinPath, dirLen);
++    memcpy(gu->texturesPath + dirLen, "texturas.utpt", sizeof("texturas.utpt"));
++    gu->texturesFile = -1;
++
++    gu->base.drawColor = 0xFFFFFF;
++    gu->base.drawAlpha = 1.0f;
++    gu->base.drawFont = -1;
++    gu->base.circlePrecision = 24;
++    gu->base.currentShader = -1;
++    gu->boundPage = -2;
++    gu->drawingEnabled = true;
++    gu->scaleX = gu->scaleY = 1.0f;
++    gu->blendEnable = true;
++    gu->blendMode = bm_normal;
++    gu->blendFactors.src = bm_src_alpha;
++    gu->blendFactors.dst = bm_inv_src_alpha;
++    gu->blendFactors.srcAlpha = bm_src_alpha;
++    gu->blendFactors.dstAlpha = bm_inv_src_alpha;
++    gu->colorWriteR = gu->colorWriteG = gu->colorWriteB = gu->colorWriteA = true;
++    activeRenderer = gu;
++    return (Renderer*) gu;
++}
++
++// Texture cache statistics for the PSP backend's periodic log line
++uint32_t GuRenderer_cacheBytes(void) { return activeRenderer != nullptr ? activeRenderer->cacheBytes : 0; }
++uint32_t GuRenderer_vramBytes(void) { return activeRenderer != nullptr ? activeRenderer->vramBytes : 0; }
++uint32_t GuRenderer_cacheLimit(void) { return activeRenderer != nullptr ? activeRenderer->cacheLimit : 0; }
++uint32_t GuRenderer_diskLoads(void) { return activeRenderer != nullptr ? activeRenderer->diskLoads : 0; }
++uint32_t GuRenderer_diskBytes(void) { return activeRenderer != nullptr ? activeRenderer->diskBytes : 0; }
++uint32_t GuRenderer_pageHits(void) { return activeRenderer != nullptr ? activeRenderer->pageHits : 0; }
++uint32_t GuRenderer_pageMisses(void) { return activeRenderer != nullptr ? activeRenderer->pageMisses : 0; }
++uint32_t GuRenderer_pageBinds(void) { return activeRenderer != nullptr ? activeRenderer->pageBinds : 0; }
++uint32_t GuRenderer_forcedSyncs(void) { return activeRenderer != nullptr ? activeRenderer->forcedSyncs : 0; }
++uint32_t GuRenderer_oomCount(void) { return activeRenderer != nullptr ? activeRenderer->oomCount : 0; }
+diff --git a/src/psp/gu_renderer.h b/src/psp/gu_renderer.h
+new file mode 100644
+index 0000000..7da2df0
+--- /dev/null
++++ b/src/psp/gu_renderer.h
+@@ -0,0 +1,33 @@
++#ifndef _BS_GU_RENDERER_H_
++#define _BS_GU_RENDERER_H_
++
++#include "common.h"
++#include "renderer.h"
++
++// Texture pages streamed from the Memory Stick are kept in a cache in main RAM (the GE reads them from there).
++// The cache starts at MIN and grows on demand while the rest of the heap has room (MAX caps it); if the
++// game needs the memory back, the cache is trimmed at the start of a frame.
++#define GU_TEXTURE_CACHE_MIN_BYTES (4 * 1024 * 1024)
++#define GU_TEXTURE_CACHE_MAX_BYTES (10 * 1024 * 1024)
++#define GU_CACHE_HEAP_RESERVE_BYTES (2 * 1024 * 1024) // free heap left alone when growing the cache
++#define GU_CACHE_GROW_STEP_BYTES (1024 * 1024)
++
++// sceGu renderer for the PSP. Textures come from texturas.utpt (built by tools/reempaquetar_clut.py), next to data.win.
++Renderer* GuRenderer_create(const char* dataWinPath);
++
++// Finishes the current display list and swaps the frame buffers. Called by the PSP backend's platformSwapBuffers.
++void GuRenderer_present(void);
++
++// Texture cache statistics (for the PSP backend's periodic log line)
++uint32_t GuRenderer_cacheBytes(void);
++uint32_t GuRenderer_vramBytes(void);
++uint32_t GuRenderer_cacheLimit(void);
++uint32_t GuRenderer_diskLoads(void);
++uint32_t GuRenderer_diskBytes(void);
++uint32_t GuRenderer_pageHits(void);
++uint32_t GuRenderer_pageMisses(void);
++uint32_t GuRenderer_pageBinds(void);
++uint32_t GuRenderer_forcedSyncs(void);
++uint32_t GuRenderer_oomCount(void);
++
++#endif /* _BS_GU_RENDERER_H_ */
+diff --git a/src/psp/log.c b/src/psp/log.c
+new file mode 100644
+index 0000000..04959f5
+--- /dev/null
++++ b/src/psp/log.c
+@@ -0,0 +1,43 @@
++#include <stdio.h>
++
++#include "log.h"
++
++// Ruta del log en la Memory Stick (la setea main.c). Vacia: solo stdout.
++char pspLogPath[256] = "";
++
++static FILE* logFile = NULL;
++
++static FILE* openLogFile(void) {
++    if (logFile == NULL && pspLogPath[0] != '\0') logFile = fopen(pspLogPath, "w");
++    return logFile;
++}
++
++// stdout ends up in PPSSPP's log window and in PSPLink's console; the same text goes to psp_log.txt
++// next to the EBOOT so it can be read on a real PSP without a debugger.
++void platformLog(const logType type, const char *format, va_list va) {
++    const char* textPrefix = "";
++    switch (type) {
++        case LOG_TYPE_NORMAL:
++            break;
++        case LOG_TYPE_WARNING:
++            textPrefix = "Warning: ";
++            break;
++        case LOG_TYPE_ERROR:
++            textPrefix = "Error: ";
++            break;
++        case LOG_TYPE_DEBUG:
++            textPrefix = "Debug: ";
++            break;
++    }
++
++    char buffer[1024];
++    int n = snprintf(buffer, sizeof(buffer), "%s", textPrefix);
++    vsnprintf(buffer + n, sizeof(buffer) - n, format, va);
++
++    fputs(buffer, stdout);
++    FILE* f = openLogFile();
++    if (f != NULL) {
++        fputs(buffer, f);
++        fflush(f);
++    }
++}
+diff --git a/src/psp/main.c b/src/psp/main.c
+new file mode 100644
+index 0000000..3bc883f
+--- /dev/null
++++ b/src/psp/main.c
+@@ -0,0 +1,108 @@
++#include <loop.h>
++
++#include <pspkernel.h>
++#include <pspctrl.h>
++#include <psppower.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "utils.h"
++#include "psp_power.h"
++
++PSP_MODULE_INFO("Undertale", PSP_MODULE_USER, 1, 0);
++PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
++// Memory budget: the whole game must fit in 24 MB so it runs on a PSP-1000 (24 MB of user memory).
++//   EBOOT code/data/bss ~2.6 MB + main stack 1 MB + heap 20 MB = ~23.6 MB.
++// Textures and audio are streamed from the Memory Stick into caches inside the heap; the texture
++// cache grows while the heap has room and is trimmed when the game needs the memory back.
++// The VM recurses on script calls, so give the main thread a generous stack
++PSP_MAIN_THREAD_STACK_SIZE_KB(1024);
++PSP_HEAP_SIZE_KB(20 * 1024);
++
++volatile bool pspExitRequested = false;
++
++// Log a archivo (ver src/psp/log.c): se escribe junto al EBOOT
++extern char pspLogPath[256];
++
++static int exitCallback(int arg1, int arg2, void* common) {
++    (void) arg1;
++    (void) arg2;
++    (void) common;
++    pspExitRequested = true;
++    return 0;
++}
++
++volatile uint32_t pspResumeCount = 0;
++const char* pspDataWinPath = nullptr;
++
++static int powerCallback(int unknown, int powerInfo, void* common) {
++    (void) unknown;
++    (void) common;
++    if (powerInfo & PSP_POWER_CB_RESUME_COMPLETE) pspResumeCount++;
++    return 0;
++}
++
++static int callbackThread(SceSize args, void* argp) {
++    (void) args;
++    (void) argp;
++    int cbid = sceKernelCreateCallback("Exit Callback", exitCallback, nullptr);
++    sceKernelRegisterExitCallback(cbid);
++    int powerCbid = sceKernelCreateCallback("Power Callback", powerCallback, nullptr);
++    scePowerRegisterCallback(-1, powerCbid);
++    sceKernelSleepThreadCB();
++    return 0;
++}
++
++static void setupCallbacks(void) {
++    int thid = sceKernelCreateThread("callback_thread", callbackThread, 0x11, 0xFA0, 0, nullptr);
++    if (thid >= 0)
++        sceKernelStartThread(thid, 0, nullptr);
++}
++
++int main(int argc, char* argv[]) {
++    (void) argc;
++    setbuf(stderr, NULL);
++    setbuf(stdout, NULL);
++    setupCallbacks();
++    // Homebrew starts at 222 MHz; the bytecode interpreter needs the full 333 MHz
++    scePowerSetClockFrequency(333, 333, 166);
++
++    // Everything lives next to the EBOOT.PBP (ms0:/PSP/GAME/<folder>/)
++    char* gameDir = safeStrdup(argv[0]);
++    char* slash = strrchr(gameDir, '/');
++    if (slash != nullptr)
++        slash[1] = '\0';
++    snprintf(pspLogPath, sizeof(pspLogPath), "%spsp_log.txt", gameDir);
++    size_t dirLen = strlen(gameDir);
++    char* dataWinPath = (char*) safeMalloc(dirLen + sizeof("data.win"));
++    memcpy(dataWinPath, gameDir, dirLen);
++    memcpy(dataWinPath + dirLen, "data.win", sizeof("data.win"));
++
++    CommandLineArgs args = {0};
++
++    args.exitAtFrame = -1;
++#ifdef ENABLE_VM_TRACING
++    args.traceBytecodeAfterFrame = 0;
++#endif
++    args.speedMultiplier = 1.0;
++    args.fastForwardSpeed = 0.0;
++    args.osType = OS_WINDOWS;
++    args.profilerFramesBetween = 0;
++    args.loadType = DATAWINLOADTYPE_LOAD_PER_CHUNK;
++    args.lazyRooms = true;
++    args.lazyTextures = true;
++    args.lazyAudio = true;
++    args.disableLogColours = true;
++    args.renderer = PSP_GU;
++    args.dataWinPath = dataWinPath;
++    pspDataWinPath = dataWinPath;
++    args.saveFolder = gameDir;
++
++    int ret = loop(args, argv[0]);
++    freeCommandLineArgs(&args);
++    free(dataWinPath);
++    free(gameDir);
++    sceKernelExitGame();
++    return ret;
++}
+diff --git a/src/psp/psp_power.h b/src/psp/psp_power.h
+new file mode 100644
+index 0000000..7d79235
+--- /dev/null
++++ b/src/psp/psp_power.h
+@@ -0,0 +1,13 @@
++#ifndef _BS_PSP_POWER_H_
++#define _BS_PSP_POWER_H_
++
++#include <stdint.h>
++
++// Incremented by the power callback each time the console wakes up from sleep. Files opened on the Memory Stick
++// before sleeping are no longer valid afterwards, so code that keeps a file open reopens it when this changes.
++extern volatile uint32_t pspResumeCount;
++
++// Path of data.win, kept for reopening it after a resume
++extern const char* pspDataWinPath;
++
++#endif /* _BS_PSP_POWER_H_ */

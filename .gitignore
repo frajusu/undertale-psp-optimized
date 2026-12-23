@@ -1,0 +1,14 @@
+# Build output
+build*/
+*.o
+*.elf
+*.prx
+EBOOT.PBP
+*.zip
+
+# Local outputs
+art/
+salida/
+trabajo/
+psp_log.txt
+__pycache__/
