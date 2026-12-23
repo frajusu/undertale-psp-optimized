@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..e6d1ef4
 Binary files /dev/null and b/-o differ
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 05e93d2..7a9e9bb 100644
+index 05e93d2..2ab7e06 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -27,6 +27,24 @@ elseif(PLATFORM STREQUAL "switch")
@@ -40,8 +40,8 @@ index 05e93d2..7a9e9bb 100644
 -    BUTTERSCOTCH_COMMIT_DATE="${BUTTERSCOTCH_COMMIT_DATE}"
 -)
 +if(PLATFORM STREQUAL "psp")
-+    # Sin comillas: el runtime MSYS2 de pspdev en Windows se come el argumento siguiente
-+    # cuando el define contiene \" y la compilacion falla con "no input files".
++    # No quotes: the MSYS2 runtime of pspdev on Windows swallows the next argument
++    # when a define contains \" and the build fails with "no input files".
 +    add_compile_definitions(
 +        BUTTERSCOTCH_COMMIT_HASH=unknown
 +        BUTTERSCOTCH_COMMIT_DATE=unknown
@@ -190,7 +190,7 @@ index 0000000..304fc9a
 +cmake --build build-psp -j"$(nproc)" "$@"
 diff --git a/src/audio/psp/psp_audio_system.c b/src/audio/psp/psp_audio_system.c
 new file mode 100644
-index 0000000..001abf4
+index 0000000..7d246e7
 --- /dev/null
 +++ b/src/audio/psp/psp_audio_system.c
 @@ -0,0 +1,1465 @@
@@ -217,7 +217,7 @@ index 0000000..001abf4
 +
 +static int16_t MULAW_TABLE[256];
 +
-+// Contador de bytes leidos de SOUNDS.BIN (musica en streaming + SFX que entran a la cache)
++// Bytes read from SOUNDS.BIN (streamed music + SFX entering the cache)
 +static uint32_t diskBytes = 0;
 +uint32_t PspAudioSystem_diskBytes(void) { return diskBytes; }
 +
@@ -1661,7 +1661,7 @@ index 0000000..001abf4
 +}
 diff --git a/src/audio/psp/psp_audio_system.h b/src/audio/psp/psp_audio_system.h
 new file mode 100644
-index 0000000..1d9122e
+index 0000000..813de20
 --- /dev/null
 +++ b/src/audio/psp/psp_audio_system.h
 @@ -0,0 +1,199 @@
@@ -1860,7 +1860,7 @@ index 0000000..1d9122e
 +
 +PspAudioSystem* PspAudioSystem_create(const char* dataWinPath);
 +
-+// Bytes leidos de SOUNDS.BIN hasta ahora (para el log del backend)
++// Bytes read from SOUNDS.BIN so far (for the backend log)
 +uint32_t PspAudioSystem_diskBytes(void);
 +
 +#endif /* _BS_PSP_AUDIO_SYSTEM_H_ */
@@ -2226,7 +2226,7 @@ index b81791c..fb7e117 100644
  enum GlTextureFormat {
 diff --git a/src/psp/gu_renderer.c b/src/psp/gu_renderer.c
 new file mode 100644
-index 0000000..0949387
+index 0000000..01f516c
 --- /dev/null
 +++ b/src/psp/gu_renderer.c
 @@ -0,0 +1,1725 @@
@@ -2256,16 +2256,16 @@ index 0000000..0949387
 +#define DISPLAY_LIST_BYTES (512 * 1024)
 +#define UTPT_VERSION 2
 +
-+// VRAM que sobra despues de los dos framebuffers: se usa como cache de texturas. El GE lee las
-+// texturas de ahi, asi que no compite con el heap del juego (que en la PSP-1000 esta lleno).
++// Leftover VRAM after the two framebuffers: used as a texture cache. The GE reads textures
++// from there, so it does not compete with the game heap (which is full on a PSP-1000).
 +#define VRAM_TOTAL_BYTES (2 * 1024 * 1024)
 +#define VRAM_ARENA_OFFSET (2 * FRAME_BUFFER_WIDTH * SCREEN_H * 4)
 +#define VRAM_ARENA_SIZE (VRAM_TOTAL_BYTES - VRAM_ARENA_OFFSET)
-+#define VRAM_GPU_BASE 0x04000000u  // direccion que ve el GE
-+#define VRAM_CPU_BASE 0x44000000u  // alias sin cache para escribir desde la CPU
++#define VRAM_GPU_BASE 0x04000000u  // address seen by the GE
++#define VRAM_CPU_BASE 0x44000000u  // uncached alias used by the CPU
 +#define VRAM_NONE 0xFFFFFFFFu
 +#define VRAM_MAX_BLOCKS 1024
-+#define VRAM_BOUNCE_BYTES (64 * 1024) // las paginas mas grandes que esto van a RAM
++#define VRAM_BOUNCE_BYTES (64 * 1024) // pages larger than this go to RAM
 +
 +// GML primitive kinds (pr_*)
 +#define PR_POINTLIST 1
@@ -2306,10 +2306,10 @@ index 0000000..0949387
 +    uint32_t dataOffset; // offset of the pixels from fileOffset
 +    uint32_t size;       // palette + padding + pixels
 +    uint8_t* memory;     // cache slot, nullptr if not loaded
-+    uint32_t vramOffset; // offset dentro del arena de VRAM, o VRAM_NONE si esta en RAM
++    uint32_t vramOffset; // offset inside the VRAM arena, or VRAM_NONE if it lives in RAM
 +    uint32_t lastUse;
 +    uint32_t generation; // display list generation that last referenced it
-+    uint32_t heat;       // frecuencia de uso con envejecimiento (desempata la expulsión)
++    uint32_t heat;       // aged use frequency (breaks ties when evicting)
 +} GuPage;
 +
 +// A rectangle of an original data.win texture page, stored at (x, y) of a repacked page
@@ -2346,8 +2346,8 @@ index 0000000..0949387
 +    uint32_t tpagMapped;
 +
 +    uint32_t cacheBytes;
-+    uint32_t vramBytes;  // paginas guardadas en VRAM
-+    uint32_t cacheLimit; // bytes; crece mientras haya heap libre (ver gu_renderer.h)
++    uint32_t vramBytes;  // pages stored in VRAM
++    uint32_t cacheLimit; // bytes; grows while the heap has room (see gu_renderer.h)
 +    uint32_t useCounter;
 +    uint32_t generation;
 +    uint32_t frames;
@@ -2394,7 +2394,7 @@ index 0000000..0949387
 +    uint32_t pageHits;
 +    uint32_t pageMisses;
 +    uint32_t pageBinds;
-+    uint32_t forcedSyncs; // veces que hubo que terminar el display list a mitad de frame por falta de cache
++    uint32_t forcedSyncs; // times the display list had to be finished mid-frame for lack of cache
 +    uint32_t oomCount;
 +    uint32_t resumeSeen; // pspResumeCount when texturesFile was opened
 +
@@ -2409,7 +2409,7 @@ index 0000000..0949387
 +static GuVertex batchVertices[BATCH_VERTICES];
 +static GuRenderer* activeRenderer = nullptr;
 +
-+// ===[ Arena de VRAM (primer ajuste con fusion) ]===
++// ===[ VRAM arena (first fit with coalescing) ]===
 +
 +typedef struct {
 +    uint32_t offset;
@@ -2423,7 +2423,7 @@ index 0000000..0949387
 +static uint8_t __attribute__((aligned(16))) vramBounce[VRAM_BOUNCE_BYTES];
 +
 +static void vramInit(void) {
-+    // Los offsets son absolutos dentro de VRAM: el arena empieza despues de los framebuffers
++    // Offsets are absolute in VRAM: the arena starts after the framebuffers
 +    vramBlocks[0].offset = VRAM_ARENA_OFFSET;
 +    vramBlocks[0].size = VRAM_ARENA_SIZE;
 +    vramBlocks[0].used = false;
@@ -2625,8 +2625,8 @@ index 0000000..0949387
 +    return (uint32_t) mi.fordblks;
 +}
 +
-+// Deja libre al menos GU_CACHE_HEAP_RESERVE_BYTES antes de dejar crecer la cache. Asi la cache usa el
-+// heap que la VM no necesita, pero no se lo quita cuando hace falta.
++// Keep at least GU_CACHE_HEAP_RESERVE_BYTES free before letting the cache grow, so the cache
++// uses the heap the VM does not need but gives it back when it does.
 +static bool tryGrowCache(GuRenderer* gu, uint32_t needed) {
 +    if (gu->cacheLimit >= GU_TEXTURE_CACHE_MAX_BYTES) return false;
 +    uint32_t freeBytes = heapFreeBytes();
@@ -2642,8 +2642,8 @@ index 0000000..0949387
 +    return true;
 +}
 +
-+// Elige la victima por frecuencia (con envejecimiento) y, a igualdad, por antiguedad. Nunca toca la
-+// pagina que la GPU esta usando en este momento. wantVram: 1 = solo VRAM, 0 = solo RAM, -1 = cualquiera.
++// Picks the victim by frequency (with aging) and, on ties, by age. Never touches the
++// page the GPU is using right now. wantVram: 1 = VRAM only, 0 = RAM only, -1 = any.
 +static bool evictOne(GuRenderer* gu, bool allowCurrentGeneration, int wantVram) {
 +    int32_t victim = -1;
 +    repeat(gu->pageCount, i) {
@@ -2667,11 +2667,11 @@ index 0000000..0949387
 +        gu->cacheBytes -= page->size;
 +    }
 +    page->memory = nullptr;
-+    page->heat >>= 1; // que la frecuencia vieja no quede pegada para siempre
++    page->heat >>= 1; // old frequency should not stick forever
 +    return true;
 +}
 +
-+// Lee la pagina del UTPT en dest, reintentando una vez si la lectura vuelve corta.
++// Reads the UTPT page into dest, retrying once if the read comes back short.
 +static bool readPageBytes(GuRenderer* gu, GuPage* page, uint32_t pageIndex, uint8_t* dest) {
 +    // Handles opened before the console slept are no longer valid
 +    if (gu->resumeSeen != pspResumeCount) {
@@ -2683,7 +2683,7 @@ index 0000000..0949387
 +    sceIoLseek32(gu->texturesFile, (int) page->fileOffset, PSP_SEEK_SET);
 +    int read = sceIoRead(gu->texturesFile, dest, page->size);
 +    if (read != (int) page->size) {
-+        // Bajo carga el Memory Stick puede devolver menos de lo pedido: reintentar una vez
++        // Under load the Memory Stick can return less than requested: retry once
 +        sceIoLseek32(gu->texturesFile, (int) page->fileOffset, PSP_SEEK_SET);
 +        read = sceIoRead(gu->texturesFile, dest, page->size);
 +    }
@@ -2706,7 +2706,7 @@ index 0000000..0949387
 +    uint8_t* memory = nullptr;
 +    uint32_t vramOffset = VRAM_NONE;
 +    while (true) {
-+        // Primero VRAM: es memoria que el juego no puede usar y el GE la lee mas rapido
++        // VRAM first: the game cannot use that memory and the GE reads it faster
 +        if (page->size <= VRAM_BOUNCE_BYTES) {
 +            vramOffset = vramAlloc(page->size);
 +            if (vramOffset != VRAM_NONE) break;
@@ -2733,7 +2733,7 @@ index 0000000..0949387
 +    }
 +
 +    if (vramOffset != VRAM_NONE) {
-+        // Se lee a RAM y se copia a VRAM por el alias SIN cache: el GE ve los datos sin writeback
++        // Read to RAM and copy to VRAM through the UNCACHED alias: the GE sees the data without writeback
 +        if (!readPageBytes(gu, page, pageIndex, vramBounce)) {
 +            vramFree(vramOffset);
 +            return false;
@@ -2991,7 +2991,7 @@ index 0000000..0949387
 +    GuRenderer* gu = (GuRenderer*) renderer;
 +    // A frame that was built but never presented (room change) is simply dropped
 +    flushList(gu);
-+    // Envejecer la frecuencia de uso para que lo que fue caliente hace rato no quede pegado
++    // Age the use frequency so what was hot a while ago does not stick
 +    if (++gu->frames % 60 == 0) repeat(gu->pageCount, i) gu->pages[i].heat >>= 1;
 +    startList(gu);
 +    gu->drawingEnabled = true;
@@ -3996,7 +3996,7 @@ index 0000000..7da2df0
 +#endif /* _BS_GU_RENDERER_H_ */
 diff --git a/src/psp/log.c b/src/psp/log.c
 new file mode 100644
-index 0000000..04959f5
+index 0000000..ddb3cb3
 --- /dev/null
 +++ b/src/psp/log.c
 @@ -0,0 +1,43 @@
@@ -4004,7 +4004,7 @@ index 0000000..04959f5
 +
 +#include "log.h"
 +
-+// Ruta del log en la Memory Stick (la setea main.c). Vacia: solo stdout.
++// Log file path on the Memory Stick (set by main.c). Empty: stdout only.
 +char pspLogPath[256] = "";
 +
 +static FILE* logFile = NULL;
@@ -4045,7 +4045,7 @@ index 0000000..04959f5
 +}
 diff --git a/src/psp/main.c b/src/psp/main.c
 new file mode 100644
-index 0000000..3bc883f
+index 0000000..38520a2
 --- /dev/null
 +++ b/src/psp/main.c
 @@ -0,0 +1,108 @@
@@ -4073,7 +4073,7 @@ index 0000000..3bc883f
 +
 +volatile bool pspExitRequested = false;
 +
-+// Log a archivo (ver src/psp/log.c): se escribe junto al EBOOT
++// Log to a file (see src/psp/log.c): written next to the EBOOT
 +extern char pspLogPath[256];
 +
 +static int exitCallback(int arg1, int arg2, void* common) {
