@@ -10,7 +10,7 @@ open-source GameMaker runner.
 > your own legally purchased copy of Undertale for PC.
 
 *Note: this README was written with AI assistance, because English is not my first
-language. All measurements come from real testing on a PSP-1000.*
+language. All measurements come from real testing on my PSP-1000.*
 
 ## Results
 
