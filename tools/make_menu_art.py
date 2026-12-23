@@ -11,7 +11,7 @@ No game art is stored in this repository: the images are produced locally from
 your copy.
 
 Usage:
-    python tools/make-menu-art.py --splash "C:\\...\\Undertale\\splash.png" --out art
+    python tools/make_menu_art.py --splash "C:\\...\\Undertale\\splash.png" --out art
 """
 import argparse
 from pathlib import Path
@@ -29,7 +29,6 @@ def make_icon(src: Image.Image, out: Path):
     canvas = Image.new("RGB", (ICON_W, ICON_H), (0, 0, 0))
     canvas.paste(icon, ((ICON_W - icon.width) // 2, (ICON_H - icon.height) // 2))
     canvas.save(out / "ICON0.PNG", optimize=True)
-    print(f"ICON0.PNG ({ICON_W}x{ICON_H})")
 
 
 def make_wallpaper(src: Image.Image, out: Path):
@@ -37,7 +36,15 @@ def make_wallpaper(src: Image.Image, out: Path):
     img = src.resize((round(src.width * scale), round(src.height * scale)), Image.LANCZOS)
     left, top = (img.width - PIC_W) // 2, (img.height - PIC_H) // 2
     img.crop((left, top, left + PIC_W, top + PIC_H)).save(out / "PIC1.PNG", optimize=True)
-    print(f"PIC1.PNG ({PIC_W}x{PIC_H})")
+
+
+def make_art(splash: Path, out: Path) -> Path:
+    src = Image.open(splash).convert("RGB")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    make_icon(src, out)
+    make_wallpaper(src, out)
+    return out
 
 
 def main():
@@ -45,11 +52,8 @@ def main():
     ap.add_argument("--splash", type=Path, required=True, help="image from your copy (e.g. Undertale splash.png)")
     ap.add_argument("--out", type=Path, required=True, help="output folder")
     args = ap.parse_args()
-
-    src = Image.open(args.splash).convert("RGB")
-    args.out.mkdir(parents=True, exist_ok=True)
-    make_icon(src, args.out)
-    make_wallpaper(src, args.out)
+    make_art(args.splash, args.out)
+    print(f"ICON0.PNG ({ICON_W}x{ICON_H}) and PIC1.PNG ({PIC_W}x{PIC_H}) written to {args.out}")
 
 
 if __name__ == "__main__":

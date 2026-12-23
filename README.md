@@ -55,20 +55,28 @@ Stick. This runner:
    [UndertalePSP1000 release](https://github.com/mofazz/UndertalePSP1000/releases)
    (`Kit_Undertale_PSP_1000.zip`) and unzip it.
 2. Download `EBOOT.PBP` from this project's release.
-3. Tell the kit to use 128x128 texture pages:
-   `python tools/set-texture-tile.py "<kit folder>" 128`
-4. Create the port with your own copy of the game:
-   `py crear_port.py --data-win "C:\...\Undertale\data.win" --salida salida`
-   (add `--wallpaper` / `--splash` if you want a menu background and icon).
-5. Replace `salida\PSP\GAME\UNDERTALE\EBOOT.PBP` with the one from this release.
-6. Optional, menu icon and background from your own game image:
-   `python tools/make-menu-art.py --splash "C:\...\Undertale\splash.png" --out art`
-   then repack the EBOOT:
-   `python tools/pack-eboot.py --data-psp DATA.PSP --icon art/ICON0.PNG --pic art/PIC1.PNG --output EBOOT.PBP`
-7. Copy the `PSP` folder to the root of the Memory Stick and start the game from the XMB.
+3. Run the guided wizard:
 
-To try a different texture page size, run step 3 again with another value (64 gives an even
-smaller working set but more draw calls; 256 is the other direction).
+   ```
+   python tools/make_port.py
+   ```
+
+   Choose **Create the full port** and answer the prompts (kit folder, your `data.win`, output
+   folder, and the `EBOOT.PBP` you downloaded). It sets 128x128 texture pages, generates the
+   game files with the kit, makes the PSP menu icon/background from your own `splash.png` and
+   packs the optimized EBOOT. Nothing from the game is uploaded anywhere.
+4. Copy the generated `PSP` folder to the root of the Memory Stick and start the game from
+   the XMB.
+
+The wizard remembers your paths in `.psp_port.json`. Each step is also available separately
+from its menu (texture size, menu art, EBOOT packing, runner build) and non-interactively:
+
+```
+python tools/make_port.py --action full --kit "C:\kit" --data-win "C:\...\data.win" --runner "C:\...\EBOOT.PBP"
+```
+
+To try a different texture page size, run the wizard's texture option with another value
+(64 gives an even smaller working set but more draw calls; 256 is the other direction).
 
 ## Building the runner from source
 
@@ -78,7 +86,7 @@ The complete corresponding source is attached to the release as
 `fec280ff3ba1333f65df1428ba907917860447c4`.
 
 ```powershell
-.\tools\build-runner.ps1 -SourceDir ".\butterscotch-psp-source" -PspDev "C:\pspdev"
+.\tools\build_runner.ps1 -SourceDir ".\butterscotch-psp-source" -PspDev "C:\pspdev"
 ```
 
 The build produces `build-psp\EBOOT.PBP`; its `DATA.PSP` entry is the runner.
@@ -87,10 +95,11 @@ The build produces `build-psp\EBOOT.PBP`; its `DATA.PSP` entry is the runner.
 
 ```
 patch/butterscotch-psp-optimized.patch   full source patch against Butterscotch fec280f
-tools/build-runner.ps1                  build the runner on Windows with pspdev
-tools/set-texture-tile.py               set the kit's texture page size
-tools/make-menu-art.py                 ICON0/PIC1 from your own game image
-tools/pack-eboot.py                    pack DATA.PSP + assets into EBOOT.PBP
+tools/make_port.py                      guided wizard (start here)
+tools/build_runner.ps1                  build the runner on Windows with pspdev
+tools/set_texture_tile.py               set the kit's texture page size
+tools/make_menu_art.py                 ICON0/PIC1 from your own game image
+tools/pack_eboot.py                    pack DATA.PSP + assets into EBOOT.PBP
 ```
 
 ## Credits and licenses

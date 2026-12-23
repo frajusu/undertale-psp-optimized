@@ -6,7 +6,7 @@ EBOOT.  No game data is involved: DATA.PSP is the runner and the optional
 ICON0/PIC1/SND0 files are whatever you generated from your own copy.
 
 Usage:
-    python tools/pack-eboot.py --data-psp DATA.PSP --output EBOOT.PBP \
+    python tools/pack_eboot.py --data-psp DATA.PSP --output EBOOT.PBP \
         [--icon ICON0.PNG] [--pic PIC1.PNG] [--snd SND0.AT3] [--title Undertale]
 """
 import argparse
@@ -16,6 +16,11 @@ from pathlib import Path
 # PARAM.SFO value formats
 FMT_STRING = 0x0204
 FMT_INT = 0x0404
+
+PBP_MAGIC = b"\0PBP"
+PBP_VERSION = 0x00010000
+# DATA.PSP can be a plain ELF, a signed/compressed PRX ("PSP~") or an ELF PRX
+RUNNER_MAGICS = (b"\x7fELF", b"PSP~", b"~PSP")
 
 
 def make_sfo(title: str) -> bytes:
@@ -62,18 +67,38 @@ def pack_pbp(path: Path, sfo: bytes, icon0: bytes, pic1: bytes, snd0: bytes, dat
         offsets.append(pos)
         pos += len(part)
     with open(path, "wb") as f:
-        f.write(b"\0PBP" + struct.pack("<I8I", 0x00010000, *offsets))
+        f.write(PBP_MAGIC + struct.pack("<I8I", PBP_VERSION, *offsets))
         for part in parts:
             f.write(part)
 
 
 def read_optional(path: Path) -> bytes:
-    return path.read_bytes() if path is not None and path.exists() else b""
+    return Path(path).read_bytes() if path is not None and Path(path).exists() else b""
+
+
+def data_psp_from(path: Path) -> bytes:
+    """Accept either a DATA.PSP/PRX or a full EBOOT.PBP and return the runner bytes."""
+    raw = Path(path).read_bytes()
+    if raw[:4] == PBP_MAGIC:
+        offsets = struct.unpack_from("<8I", raw, 8)
+        return raw[offsets[6]:offsets[7]]
+    return raw
+
+
+def build_eboot(data_psp: bytes, output: Path, icon=None, pic=None, snd=None, title: str = "Undertale") -> Path:
+    if not data_psp:
+        raise ValueError("DATA.PSP is empty")
+    if data_psp[:4] not in RUNNER_MAGICS:
+        raise ValueError("DATA.PSP does not look like a PSP runner (ELF or PRX)")
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    pack_pbp(output, make_sfo(title), read_optional(icon), read_optional(pic), read_optional(snd), data_psp)
+    return output
 
 
 def main():
     ap = argparse.ArgumentParser(description="Pack an EBOOT.PBP from DATA.PSP and optional XMB assets.")
-    ap.add_argument("--data-psp", type=Path, required=True, help="compiled runner (PRX)")
+    ap.add_argument("--data-psp", type=Path, required=True, help="compiled runner (PRX) or an existing EBOOT.PBP")
     ap.add_argument("--output", type=Path, required=True, help="EBOOT.PBP to write")
     ap.add_argument("--icon", type=Path, help="ICON0.PNG (144x80)")
     ap.add_argument("--pic", type=Path, help="PIC1.PNG (480x272)")
@@ -81,12 +106,12 @@ def main():
     ap.add_argument("--title", default="Undertale", help="title shown in the PSP menu")
     args = ap.parse_args()
 
-    data_psp = args.data_psp.read_bytes()
-    if not data_psp:
-        raise SystemExit(f"{args.data_psp} is empty")
-    pack_pbp(args.output, make_sfo(args.title), read_optional(args.icon), read_optional(args.pic),
-             read_optional(args.snd), data_psp)
-    print(f"{args.output}: {args.output.stat().st_size} bytes (DATA.PSP {len(data_psp)} bytes)")
+    try:
+        runner = data_psp_from(args.data_psp)
+        out = build_eboot(runner, args.output, args.icon, args.pic, args.snd, args.title)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    print(f"{out}: {out.stat().st_size} bytes (DATA.PSP {len(runner)} bytes)")
 
 
 if __name__ == "__main__":
