@@ -67,7 +67,7 @@ Stick. This runner:
    Choose **Create the full port** and answer the prompts (kit folder, your `data.win`, output
    folder, and the `EBOOT.PBP` you downloaded). It sets 128x128 texture pages, generates the
    game files with the kit, makes the PSP menu icon/background from your own `splash.png` and
-   packs the optimized EBOOT. Nothing from the game is uploaded anywhere.
+   packs the optimized EBOOT.
 4. Copy the generated `PSP` folder to the root of the Memory Stick and start the game from
    the XMB.
 
